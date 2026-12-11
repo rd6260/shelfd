@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE series SET reading_direction = ? WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "3fa68e43f8a45e23b1c005d2f98ea84c7213d0bda381473cf6d0c82629b5eb4e"
+}

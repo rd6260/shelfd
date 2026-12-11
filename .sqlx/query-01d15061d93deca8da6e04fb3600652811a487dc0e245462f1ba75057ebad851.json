@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO items (series_id, rel_path, format, reading_mode, size_bytes, mtime,\n                                title, kind, volume, chapter_start, chapter_end, group_label,\n                                sort_key, page_count, meta_json, added_at, updated_at)\n             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)\n             ON CONFLICT (series_id, rel_path) DO UPDATE SET\n                format = excluded.format, reading_mode = excluded.reading_mode,\n                size_bytes = excluded.size_bytes, mtime = excluded.mtime,\n                title = excluded.title, kind = excluded.kind, volume = excluded.volume,\n                chapter_start = excluded.chapter_start, chapter_end = excluded.chapter_end,\n                group_label = excluded.group_label, sort_key = excluded.sort_key,\n                page_count = excluded.page_count, meta_json = excluded.meta_json,\n                updated_at = excluded.updated_at, missing_since = NULL\n             RETURNING id AS \"id!\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "items",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 17
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "01d15061d93deca8da6e04fb3600652811a487dc0e245462f1ba75057ebad851"
+}

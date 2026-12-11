@@ -4,6 +4,8 @@ use crate::auth::limiter::LoginLimiter;
 use crate::auth::token::TokenKeys;
 use crate::config::Config;
 use crate::db::Db;
+use crate::formats::Registry;
+use crate::library::scanner::ScanManager;
 
 /// Shared application state handed to every handler.
 #[derive(Clone)]
@@ -12,6 +14,8 @@ pub struct AppState {
     pub db: Db,
     pub tokens: Arc<TokenKeys>,
     pub limiter: Arc<LoginLimiter>,
+    pub registry: Arc<Registry>,
+    pub scans: Arc<ScanManager>,
 }
 
 impl AppState {
@@ -21,6 +25,8 @@ impl AppState {
             db,
             tokens: Arc::new(tokens),
             limiter: Arc::default(),
+            registry: Arc::default(),
+            scans: Arc::default(),
         }
     }
 }

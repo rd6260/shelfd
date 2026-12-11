@@ -3,11 +3,12 @@
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::{ApiJson, ApiPath};
 use crate::auth::{self, AdminUser};
 use crate::error::{AppError, AppResult};
+use crate::library::scanner::ScanStatus;
 use crate::state::AppState;
 use crate::users::{self, CreateError, User};
 
@@ -83,4 +84,28 @@ pub async fn set_user_pin(
     }
     tracing::info!("{:?} reset the PIN of user #{id}", admin.username);
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Serialize)]
+pub struct ScanStarted {
+    /// False if a scan was already running (that one continues).
+    pub started: bool,
+    pub status: ScanStatus,
+}
+
+/// Start a library rescan in the background; poll `GET /admin/scan` for the result.
+pub async fn start_scan(
+    AdminUser(admin): AdminUser,
+    State(state): State<AppState>,
+) -> (StatusCode, Json<ScanStarted>) {
+    let started = state.scans.start(state.db.clone(), state.registry.clone());
+    if started {
+        tracing::info!("{:?} started a library scan", admin.username);
+    }
+    let status = state.scans.status();
+    (StatusCode::ACCEPTED, Json(ScanStarted { started, status }))
+}
+
+pub async fn scan_status(_: AdminUser, State(state): State<AppState>) -> Json<ScanStatus> {
+    Json(state.scans.status())
 }

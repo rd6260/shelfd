@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE items SET missing_since = NULL WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "3666612e590bacdf6b67d488cc43ec3e8ec86697c8b583e914d8caa1bfcf7d9f"
+}

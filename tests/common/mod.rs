@@ -43,18 +43,42 @@ pub const ADMIN_PIN: &str = "1234";
 
 impl TestApp {
     pub async fn new() -> Self {
+        Self::with_libraries(Vec::new()).await
+    }
+
+    /// A new app with these `(name, root)` libraries configured and synced.
+    pub async fn with_libraries(libs: Vec<(&str, std::path::PathBuf)>) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let mut cfg = Config::parse("").unwrap();
         cfg.storage.data_dir = Some(dir.path().join("data"));
+        cfg.libraries = libs
+            .into_iter()
+            .map(|(name, path)| shelfd::config::LibraryConfig {
+                name: name.into(),
+                path,
+            })
+            .collect();
         cfg.finalize(&|_| None).unwrap();
         std::fs::create_dir_all(cfg.data_dir()).unwrap();
         let db = shelfd::db::connect(&cfg.data_dir().join(shelfd::db::DB_FILE))
+            .await
+            .unwrap();
+        shelfd::library::sync_from_config(&db, &cfg.libraries)
             .await
             .unwrap();
         let tokens = TokenKeys::load_or_create(cfg.data_dir()).unwrap();
         let state = AppState::new(cfg, db, tokens);
         let router = shelfd::api::router(state.clone());
         Self { router, state, dir }
+    }
+
+    /// Run a full scan now and return its report.
+    pub async fn scan(&self) -> shelfd::library::scanner::ScanReport {
+        self.state
+            .scans
+            .run(&self.state.db, &self.state.registry)
+            .await
+            .expect("no scan running")
     }
 
     /// A new app whose admin account is already set up. Returns the admin token.

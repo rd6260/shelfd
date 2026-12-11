@@ -34,6 +34,33 @@ Every setting can be overridden with `SHELFD_*` environment variables, see the d
 Data lives in `storage.data_dir` (default `~/.local/share/shelfd`): the SQLite
 database `shelfd.db` and `cache/` (thumbnails, extracted pages).
 
+## Library layout
+
+```
+Manga/                         <- a [[library]] path
+├── One Piece/                 <- every direct child folder is a series
+│   ├── Volume 001/
+│   │   ├── One Piece - Ch 001.cbz
+│   │   └── One Piece - Ch 002.cbz
+│   ├── One Piece - Vol 03.cbz
+│   └── Specials/
+│       └── One Piece - Special 001.cbz
+└── Berserk/
+    └── Ch 001/                <- a folder of images is one item
+        ├── 1.jpg
+        └── 2.jpg
+```
+
+Items can sit at any depth inside a series folder. Files directly in a library root are
+skipped. Volume, chapter (also ranges like `Ch 001-007`) and specials are read from file
+and folder names (`Vol 01`, `v01`, `Ch 001`, `c001`, `#12`, `Special`, `Extra`, ...), then
+from `ComicInfo.xml`. Items are ordered by volume, then chapter; chapters without a volume
+come after the volumes, then specials, then anything unnumbered.
+
+Scans run on startup and every `scan.interval_minutes`. Changes are detected by path, size
+and modification time. Files that disappear are marked missing (reading progress is kept)
+and restored if they come back.
+
 ## Formats
 
 - **CBZ / ZIP**: pages are the images inside, in natural order by path (`2.jpg` before `10.jpg`).
@@ -60,6 +87,8 @@ Authenticated routes take `Authorization: Bearer <token>`.
 | `POST /admin/users` | admin | `{username, pin, is_admin?}` |
 | `DELETE /admin/users/{id}` | admin | not yourself |
 | `PUT /admin/users/{id}/pin` | admin | `{pin}` signs that user out everywhere |
+| `POST /admin/scan` | admin | start a rescan in the background (202) |
+| `GET /admin/scan` | admin | `{running, started_at, finished_at, last_report}` |
 
 PINs are exactly 4 digits, stored as argon2id hashes. Tokens are HS256, valid 90 days,
 signed with a random key generated into `<data_dir>/jwt.key`. Failed logins are throttled:

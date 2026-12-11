@@ -120,7 +120,16 @@ async fn run(config_path: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
         .map_err(|e| format!("binding {addr}: {e}"))?;
     tracing::info!("listening on http://{}", listener.local_addr()?);
 
-    let app = shelfd::api::router(AppState::new(cfg, db, tokens));
+    let interval = std::time::Duration::from_secs(cfg.scan.interval_minutes * 60);
+    let on_startup = cfg.scan.on_startup;
+    let state = AppState::new(cfg, db, tokens);
+    state.scans.spawn_periodic(
+        state.db.clone(),
+        state.registry.clone(),
+        on_startup,
+        interval,
+    );
+    let app = shelfd::api::router(state);
     axum::serve(
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),

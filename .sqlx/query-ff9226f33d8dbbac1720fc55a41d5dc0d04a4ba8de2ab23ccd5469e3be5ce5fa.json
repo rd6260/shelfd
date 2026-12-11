@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM pages WHERE item_id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "ff9226f33d8dbbac1720fc55a41d5dc0d04a4ba8de2ab23ccd5469e3be5ce5fa"
+}

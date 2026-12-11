@@ -26,7 +26,11 @@ pub fn router(state: AppState) -> Router {
             get(admin::list_users).post(admin::create_user),
         )
         .route("/admin/users/{id}", delete(admin::delete_user))
-        .route("/admin/users/{id}/pin", put(admin::set_user_pin));
+        .route("/admin/users/{id}/pin", put(admin::set_user_pin))
+        .route(
+            "/admin/scan",
+            get(admin::scan_status).post(admin::start_scan),
+        );
     Router::new()
         .nest("/api/v1", v1)
         .fallback(|| async { AppError::not_found("no such route") })

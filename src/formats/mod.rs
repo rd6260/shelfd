@@ -62,18 +62,33 @@ impl Direction {
 
 /// Metadata embedded in the source itself. Every field is optional: the
 /// scanner falls back to folder and file names.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ItemMeta {
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub series: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub volume: Option<f64>,
     /// Chapter / issue number.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub number: Option<f64>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub authors: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub summary: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub direction: Option<Direction>,
     /// Index into the page list of the cover, if not the first page.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub cover_page: Option<usize>,
+}
+
+impl ItemMeta {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// One page of paged content.
