@@ -84,6 +84,12 @@ async fn run(config_path: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
         .map_err(|e| format!("creating {}: {e}", cfg.cache_dir().display()))?;
     tracing::info!("data dir {}", cfg.data_dir().display());
 
+    let db_path = cfg.data_dir().join(shelfd::db::DB_FILE);
+    let db = shelfd::db::connect(&db_path)
+        .await
+        .map_err(|e| format!("opening database {}: {e}", db_path.display()))?;
+    shelfd::library::sync_from_config(&db, &cfg.libraries).await?;
+
     if cfg.libraries.is_empty() {
         tracing::warn!(
             "no libraries configured: add a [[library]] block to {}",
@@ -108,7 +114,7 @@ async fn run(config_path: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
         .map_err(|e| format!("binding {addr}: {e}"))?;
     tracing::info!("listening on http://{}", listener.local_addr()?);
 
-    let app = shelfd::api::router(AppState::new(cfg));
+    let app = shelfd::api::router(AppState::new(cfg, db));
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())
         .await?;

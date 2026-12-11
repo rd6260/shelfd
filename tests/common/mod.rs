@@ -10,19 +10,34 @@ use shelfd::state::AppState;
 use tempfile::TempDir;
 use tower::ServiceExt;
 
+/// A fresh, migrated database in its own temp dir.
+pub async fn temp_db() -> (shelfd::db::Db, TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let db = shelfd::db::connect(&dir.path().join("test.db"))
+        .await
+        .unwrap();
+    (db, dir)
+}
+
 pub struct TestApp {
     pub router: Router,
+    pub state: AppState,
     pub dir: TempDir,
 }
 
 impl TestApp {
-    pub fn new() -> Self {
+    pub async fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let mut cfg = Config::parse("").unwrap();
         cfg.storage.data_dir = Some(dir.path().join("data"));
         cfg.finalize(&|_| None).unwrap();
-        let router = shelfd::api::router(AppState::new(cfg));
-        Self { router, dir }
+        std::fs::create_dir_all(cfg.data_dir()).unwrap();
+        let db = shelfd::db::connect(&cfg.data_dir().join(shelfd::db::DB_FILE))
+            .await
+            .unwrap();
+        let state = AppState::new(cfg, db);
+        let router = shelfd::api::router(state.clone());
+        Self { router, state, dir }
     }
 
     pub async fn get_json(&self, uri: &str) -> (StatusCode, serde_json::Value) {

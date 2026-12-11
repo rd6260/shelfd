@@ -4,7 +4,7 @@ use axum::http::StatusCode;
 
 #[tokio::test]
 async fn health_reports_ok_and_version() {
-    let app = common::TestApp::new();
+    let app = common::TestApp::new().await;
     let (status, body) = app.get_json("/api/v1/health").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["status"], "ok");
@@ -13,7 +13,7 @@ async fn health_reports_ok_and_version() {
 
 #[tokio::test]
 async fn unknown_route_is_json_404() {
-    let app = common::TestApp::new();
+    let app = common::TestApp::new().await;
     let (status, body) = app.get_json("/api/v1/nope").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(body["error"]["code"], "not_found");

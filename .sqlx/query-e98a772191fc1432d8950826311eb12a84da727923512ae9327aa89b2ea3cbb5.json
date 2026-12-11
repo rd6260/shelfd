@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO libraries (name, root_path) VALUES (?, ?)\n             ON CONFLICT (name) DO UPDATE\n             SET name = excluded.name, root_path = excluded.root_path, removed_at = NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "e98a772191fc1432d8950826311eb12a84da727923512ae9327aa89b2ea3cbb5"
+}

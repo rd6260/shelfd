@@ -261,6 +261,13 @@ impl Config {
                     lib.path.display()
                 ));
             }
+            if lib.path.to_str().is_none() {
+                return invalid(format!(
+                    "library {:?}: path must be valid UTF-8: {}",
+                    lib.name,
+                    lib.path.display()
+                ));
+            }
             for other in &self.libraries[..i] {
                 if other.name.eq_ignore_ascii_case(&lib.name) {
                     return invalid(format!("duplicate library name {:?}", lib.name));
