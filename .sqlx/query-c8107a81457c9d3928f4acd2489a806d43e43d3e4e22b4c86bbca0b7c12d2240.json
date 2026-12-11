@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO progress\n            (user_id, item_id, page, locator, percent, completed, updated_at, device, sync_seq)\n         VALUES (?1, ?2, NULL, NULL, 0, 0, ?3, NULL, (SELECT COALESCE(MAX(sync_seq), 0) + 1 FROM progress))\n         ON CONFLICT (user_id, item_id) DO UPDATE SET\n            page = NULL, locator = NULL, percent = 0, completed = 0, device = NULL,\n            updated_at = MAX(?3, progress.updated_at + 1), sync_seq = excluded.sync_seq",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "c8107a81457c9d3928f4acd2489a806d43e43d3e4e22b4c86bbca0b7c12d2240"
+}

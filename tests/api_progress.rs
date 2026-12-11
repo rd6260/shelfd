@@ -306,13 +306,27 @@ async fn sync_since() {
         .map(|p| p["item_id"].as_i64().unwrap())
         .collect();
     assert_eq!(ids, [f.items[0], f.items[1]]);
-    assert!(all["server_time"].as_i64().unwrap() >= now_ms() - 5_000);
+    let cursor = all["cursor"].as_i64().unwrap();
 
-    let later = f.get("/api/v1/progress?since=1000").await;
+    // Nothing new since the cursor.
+    let none = f.get(&format!("/api/v1/progress?since={cursor}")).await;
+    assert_eq!(none["progress"], json!([]));
+    assert_eq!(none["cursor"], cursor, "unchanged when nothing is new");
+
+    // A change after it is returned, and only that.
+    f.put_ok(f.items[0], json!({"page": 2, "updated_at": 3000}))
+        .await;
+    let later = f.get(&format!("/api/v1/progress?since={cursor}")).await;
     assert_eq!(later["progress"].as_array().unwrap().len(), 1);
-    assert_eq!(later["progress"][0]["item_id"], f.items[1]);
+    assert_eq!(later["progress"][0]["item_id"], f.items[0]);
+    assert!(later["cursor"].as_i64().unwrap() > cursor);
+
+    // A rejected (older) write is not a change.
+    let c2 = later["cursor"].as_i64().unwrap();
+    f.put_ok(f.items[0], json!({"page": 0, "updated_at": 10}))
+        .await;
     assert_eq!(
-        f.get("/api/v1/progress?since=2000").await["progress"],
+        f.get(&format!("/api/v1/progress?since={c2}")).await["progress"],
         json!([])
     );
     let res = f
@@ -344,7 +358,7 @@ async fn sync_since() {
         r.json["applied"], true,
         "older than the admin's write, but a different user"
     );
-    assert_eq!(f.progress(f.items[0]).await["page"], 1);
+    assert_eq!(f.progress(f.items[0]).await["page"], 2, "admin's untouched");
 }
 
 #[tokio::test]
@@ -472,5 +486,81 @@ async fn series_prefs() {
     assert_eq!(
         f.app.get(&uri, Some(&kid)).await.json["direction"],
         Value::Null
+    );
+}
+
+/// Regression: syncing filtered on the client's reading time, so a device
+/// uploading old offline reading after another device synced was never seen.
+#[tokio::test]
+async fn late_upload_of_old_reading_reaches_other_devices() {
+    let f = fixture().await;
+    let ch2 = f.items[1];
+    let ten = now_ms() - 2 * 60 * 60 * 1000; // read on the tablet, offline, 2h ago
+
+    // The phone syncs now.
+    let cursor = f.get("/api/v1/progress").await["cursor"].as_i64().unwrap();
+
+    // The tablet comes online and uploads its old reading: newer than what the
+    // server has for that item (nothing), so applied.
+    let r = f
+        .put_ok(
+            ch2,
+            json!({"page": 1, "updated_at": ten, "device": "tablet"}),
+        )
+        .await;
+    assert_eq!(r["applied"], true);
+
+    // The phone's next sync sees it, though its reading time predates the sync.
+    let next = f.get(&format!("/api/v1/progress?since={cursor}")).await;
+    assert_eq!(next["progress"].as_array().unwrap().len(), 1, "{next}");
+    assert_eq!(next["progress"][0]["item_id"], ch2);
+    assert_eq!(next["progress"][0]["updated_at"], ten);
+}
+
+#[tokio::test]
+async fn resets_and_series_marks_are_synced_changes() {
+    let f = fixture().await;
+    f.put_ok(f.items[0], json!({"page": 2, "updated_at": 1000}))
+        .await;
+    let c = f.get("/api/v1/progress").await["cursor"].as_i64().unwrap();
+
+    f.app
+        .request(
+            Method::DELETE,
+            &format!("/api/v1/items/{}/progress", f.items[0]),
+            Some(&f.token),
+            None,
+        )
+        .await;
+    let r = f.get(&format!("/api/v1/progress?since={c}")).await;
+    assert_eq!(r["progress"].as_array().unwrap().len(), 1);
+    let c = r["cursor"].as_i64().unwrap();
+
+    f.app
+        .post(
+            &format!("/api/v1/series/{}/read", f.series),
+            Some(&f.token),
+            json!({}),
+        )
+        .await;
+    let r = f.get(&format!("/api/v1/progress?since={c}")).await;
+    assert_eq!(r["progress"].as_array().unwrap().len(), 3, "{r}");
+    let c = r["cursor"].as_i64().unwrap();
+
+    f.app
+        .post(
+            &format!("/api/v1/series/{}/unread", f.series),
+            Some(&f.token),
+            json!({}),
+        )
+        .await;
+    let r = f.get(&format!("/api/v1/progress?since={c}")).await;
+    assert_eq!(r["progress"].as_array().unwrap().len(), 3, "{r}");
+    assert!(
+        r["progress"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|p| p["completed"] == false)
     );
 }

@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT item_id, page, locator, percent, completed AS \"completed: bool\", updated_at, device\n           FROM progress WHERE user_id = ? AND updated_at > ? ORDER BY updated_at, item_id",
+  "query": "SELECT item_id, page, locator, percent, completed AS \"completed: bool\", updated_at,\n                  device, sync_seq\n           FROM progress WHERE user_id = ? AND sync_seq > ? ORDER BY sync_seq, item_id",
   "describe": {
     "columns": [
       {
@@ -79,6 +79,17 @@
             "name": "device"
           }
         }
+      },
+      {
+        "name": "sync_seq",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "progress",
+            "name": "sync_seq"
+          }
+        }
       }
     ],
     "parameters": {
@@ -91,8 +102,9 @@
       false,
       false,
       false,
-      true
+      true,
+      false
     ]
   },
-  "hash": "efa8e5e0c79e64015ab300627254f0c2e77b60ed7186cd7b7198647a3f09fc29"
+  "hash": "53aa0a68dbcef20a6ab6178cc0fcc214029ec02519e5681ce7c064516fc82a76"
 }

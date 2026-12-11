@@ -183,11 +183,13 @@ pub async fn put(
     };
 
     let applied = sqlx::query!(
-        "INSERT INTO progress (user_id, item_id, page, locator, percent, completed, updated_at, device)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        "INSERT INTO progress
+            (user_id, item_id, page, locator, percent, completed, updated_at, device, sync_seq)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sync_seq), 0) + 1 FROM progress))
          ON CONFLICT (user_id, item_id) DO UPDATE SET
             page = excluded.page, locator = excluded.locator, percent = excluded.percent,
-            completed = excluded.completed, updated_at = excluded.updated_at, device = excluded.device
+            completed = excluded.completed, updated_at = excluded.updated_at,
+            device = excluded.device, sync_seq = excluded.sync_seq
          WHERE excluded.updated_at > progress.updated_at",
         user_id,
         item_id,
@@ -215,11 +217,12 @@ pub async fn reset(db: &Db, user_id: i64, item_id: i64) -> AppResult<Progress> {
     item_info(db, item_id).await?;
     let now = now_ms();
     sqlx::query!(
-        "INSERT INTO progress (user_id, item_id, page, locator, percent, completed, updated_at, device)
-         VALUES (?1, ?2, NULL, NULL, 0, 0, ?3, NULL)
+        "INSERT INTO progress
+            (user_id, item_id, page, locator, percent, completed, updated_at, device, sync_seq)
+         VALUES (?1, ?2, NULL, NULL, 0, 0, ?3, NULL, (SELECT COALESCE(MAX(sync_seq), 0) + 1 FROM progress))
          ON CONFLICT (user_id, item_id) DO UPDATE SET
             page = NULL, locator = NULL, percent = 0, completed = 0, device = NULL,
-            updated_at = MAX(?3, progress.updated_at + 1)",
+            updated_at = MAX(?3, progress.updated_at + 1), sync_seq = excluded.sync_seq",
         user_id,
         item_id,
         now
@@ -233,26 +236,43 @@ pub async fn reset(db: &Db, user_id: i64, item_id: i64) -> AppResult<Progress> {
 
 #[derive(Debug, Serialize)]
 pub struct ProgressSince {
-    /// Use as the next `since`: server time, so client clock skew doesn't matter.
-    pub server_time: i64,
+    /// Opaque: pass as the next `since` to get only what changed after this.
+    pub cursor: i64,
     pub progress: Vec<Progress>,
 }
 
-/// Every progress row of the user changed after `since` (oldest first).
-pub async fn since(db: &Db, user_id: i64, since: i64) -> AppResult<ProgressSince> {
-    let server_time = now_ms();
-    let rows = sqlx::query_as!(
-        Row,
-        r#"SELECT item_id, page, locator, percent, completed AS "completed: bool", updated_at, device
-           FROM progress WHERE user_id = ? AND updated_at > ? ORDER BY updated_at, item_id"#,
+/// Every progress row of the user changed on the server after `cursor`, in
+/// the order the server applied them. "Changed" means when the server
+/// stored it, not the client's `updated_at`: a late upload of old reading
+/// is still a change other devices must see.
+pub async fn since(db: &Db, user_id: i64, cursor: i64) -> AppResult<ProgressSince> {
+    let rows = sqlx::query!(
+        r#"SELECT item_id, page, locator, percent, completed AS "completed: bool", updated_at,
+                  device, sync_seq
+           FROM progress WHERE user_id = ? AND sync_seq > ? ORDER BY sync_seq, item_id"#,
         user_id,
-        since
+        cursor
     )
     .fetch_all(db)
     .await?;
+    let next = rows.iter().map(|r| r.sync_seq).max().unwrap_or(cursor);
+    let progress = rows
+        .into_iter()
+        .map(|r| {
+            Progress::from(Row {
+                item_id: r.item_id,
+                page: r.page,
+                locator: r.locator,
+                percent: r.percent,
+                completed: r.completed,
+                updated_at: r.updated_at,
+                device: r.device,
+            })
+        })
+        .collect();
     Ok(ProgressSince {
-        server_time,
-        progress: rows.into_iter().map(Progress::from).collect(),
+        cursor: next,
+        progress,
     })
 }
 
@@ -277,13 +297,14 @@ pub async fn mark_series(db: &Db, user_id: i64, series_id: i64, read: bool) -> A
     let now = now_ms();
     let result = if read {
         sqlx::query!(
-            "INSERT INTO progress (user_id, item_id, page, locator, percent, completed, updated_at, device)
+            "INSERT INTO progress
+                (user_id, item_id, page, locator, percent, completed, updated_at, device, sync_seq)
              SELECT ?1, i.id, CASE WHEN i.reading_mode = 'paged' THEN MAX(COALESCE(i.page_count, 1) - 1, 0) END,
-                    NULL, 1, 1, ?3, NULL
+                    NULL, 1, 1, ?3, NULL, (SELECT COALESCE(MAX(sync_seq), 0) + 1 FROM progress)
              FROM items i WHERE i.series_id = ?2 AND i.missing_since IS NULL
              ON CONFLICT (user_id, item_id) DO UPDATE SET
                 page = excluded.page, locator = NULL, percent = 1, completed = 1,
-                updated_at = excluded.updated_at, device = NULL
+                updated_at = excluded.updated_at, device = NULL, sync_seq = excluded.sync_seq
              WHERE progress.completed = 0 AND excluded.updated_at > progress.updated_at",
             user_id,
             series_id,
@@ -294,7 +315,7 @@ pub async fn mark_series(db: &Db, user_id: i64, series_id: i64, read: bool) -> A
     } else {
         sqlx::query!(
             "UPDATE progress SET page = NULL, locator = NULL, percent = 0, completed = 0,
-                device = NULL, updated_at = MAX(?3, updated_at + 1)
+                device = NULL, updated_at = MAX(?3, updated_at + 1), sync_seq = (SELECT COALESCE(MAX(sync_seq), 0) + 1 FROM progress)
              WHERE user_id = ?1 AND (page IS NOT NULL OR locator IS NOT NULL OR percent > 0 OR completed = 1)
                AND item_id IN (SELECT id FROM items WHERE series_id = ?2 AND missing_since IS NULL)",
             user_id,

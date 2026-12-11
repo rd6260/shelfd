@@ -98,7 +98,7 @@ Authenticated routes take `Authorization: Bearer <token>`.
 | `GET /items/{id}/progress` | user | `{progress}`, `null` if never opened |
 | `PUT /items/{id}/progress` | user | `{page, completed?, updated_at, device?}`; see below. Returns `{applied, progress}` |
 | `DELETE /items/{id}/progress` | user | mark unread (writes a reset, see below) |
-| `GET /progress?since=<ms>` | user | `{server_time, progress: [...]}`: everything changed after `since`, oldest first |
+| `GET /progress?since=<cursor>` | user | `{cursor, progress: [...]}`: everything the server stored after `cursor` (omit for all), in order |
 | `POST /series/{id}/read` | user | mark every item read; `{updated}` |
 | `POST /series/{id}/unread` | user | mark every item unread; `{updated}` |
 | `GET /series/{id}/prefs` | user | `{direction, reader_mode}`, each `null` for the default |
@@ -119,8 +119,9 @@ future are clamped to server time, so a device with a wrong clock can't win ever
 Marking unread stores a reset stamped now rather than deleting, so a late upload of an older
 position doesn't bring it back.
 
-To sync, a client keeps the `server_time` of its last `GET /progress?since=` and passes it
-as the next `since`.
+To sync, a client keeps the `cursor` of its last `GET /progress` and passes it as the next
+`since`. The cursor counts changes on the server, not reading time, so a device uploading
+reading it did offline hours ago still reaches every other device on their next sync.
 
 ### Auth
 

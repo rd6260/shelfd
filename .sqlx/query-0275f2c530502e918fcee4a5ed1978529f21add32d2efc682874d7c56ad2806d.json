@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO progress\n                (user_id, item_id, page, locator, percent, completed, updated_at, device, sync_seq)\n             SELECT ?1, i.id, CASE WHEN i.reading_mode = 'paged' THEN MAX(COALESCE(i.page_count, 1) - 1, 0) END,\n                    NULL, 1, 1, ?3, NULL, (SELECT COALESCE(MAX(sync_seq), 0) + 1 FROM progress)\n             FROM items i WHERE i.series_id = ?2 AND i.missing_since IS NULL\n             ON CONFLICT (user_id, item_id) DO UPDATE SET\n                page = excluded.page, locator = NULL, percent = 1, completed = 1,\n                updated_at = excluded.updated_at, device = NULL, sync_seq = excluded.sync_seq\n             WHERE progress.completed = 0 AND excluded.updated_at > progress.updated_at",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "0275f2c530502e918fcee4a5ed1978529f21add32d2efc682874d7c56ad2806d"
+}
