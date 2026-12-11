@@ -25,6 +25,7 @@ Migrations live in `migrations/` and are embedded in the binary; they run on sta
 ```sh
 shelfd                         # uses $SHELFD_CONFIG or ~/.config/shelfd/config.toml
 shelfd --config /etc/shelfd/config.toml
+shelfd --print-config          # the commented demo config
 ```
 
 On first run a commented demo config is written to the config path. Add one
@@ -34,6 +35,40 @@ Every setting can be overridden with `SHELFD_*` environment variables, see the d
 Data lives in `storage.data_dir` (default `~/.local/share/shelfd`): the SQLite
 database `shelfd.db`, the token signing key `jwt.key` and `cache/thumbs/` (cover thumbnails).
 Pages are never extracted: they are read straight from the archive on demand.
+
+## Running as a service
+
+Build on the machine that runs it (the binary links only to the system libc; SQLite is
+compiled in), then install it with the unit in `deploy/`:
+
+```sh
+cargo build --release
+sudo install -m755 target/release/shelfd /usr/local/bin/shelfd
+sudo useradd --system --no-create-home --shell /usr/sbin/nologin shelfd
+
+sudo install -d /etc/shelfd
+shelfd --print-config | sudo tee /etc/shelfd/config.toml >/dev/null
+sudoedit /etc/shelfd/config.toml          # add your [[library]] blocks
+
+sudo install -m644 deploy/shelfd.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now shelfd
+journalctl -u shelfd -f
+```
+
+- Data goes to `/var/lib/shelfd` (created by systemd, private to the `shelfd` user).
+- The service sees the whole filesystem read-only, so the `shelfd` user only needs **read**
+  access to your library folders, e.g. `sudo setfacl -R -m u:shelfd:rX /srv/manga` plus
+  `-d -m u:shelfd:rX` for files added later, or a shared group. Libraries under `/home`
+  work (`ProtectHome=read-only`); if none live there, set `ProtectHome=yes`.
+- After changing the config: `sudo systemctl restart shelfd`.
+- To update: rebuild, `install` the binary again, restart. Migrations run on startup.
+- Backup: `/var/lib/shelfd/shelfd.db` (with the service stopped, or
+  `sqlite3 shelfd.db ".backup copy.db"` while running) and `jwt.key`. Without `jwt.key`
+  everyone just logs in again. `cache/` can be deleted at any time.
+
+The app talks plain HTTP, so expose the port only on your LAN or tailnet
+(e.g. `host = "100.x.y.z"`, the machine's Tailscale address, to listen on the tailnet only).
 
 ## Library layout
 

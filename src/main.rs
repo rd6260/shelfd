@@ -1,3 +1,4 @@
+use std::io::IsTerminal;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -10,10 +11,12 @@ const USAGE: &str = "\
 shelfd: self-hosted manga and ebook reading server
 
 Usage: shelfd [--config <path>]
+       shelfd --print-config
 
 Options:
   -c, --config <path>  Config file (default: $SHELFD_CONFIG, then
                        $XDG_CONFIG_HOME/shelfd/config.toml). Created if missing.
+      --print-config   Print the commented demo config and exit
   -h, --help           Show this help
   -V, --version        Show the version
 
@@ -29,9 +32,16 @@ fn main() -> ExitCode {
         }
     };
 
-    tracing_subscriber::fmt()
+    // Colours only on a terminal; under journald (which sets JOURNAL_STREAM)
+    // no timestamps either, since the journal records its own.
+    let fmt = tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
-        .init();
+        .with_ansi(std::io::stdout().is_terminal());
+    if std::env::var_os("JOURNAL_STREAM").is_some() {
+        fmt.without_time().init();
+    } else {
+        fmt.init();
+    }
 
     let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
     match runtime.block_on(run(config_path)) {
@@ -50,6 +60,10 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Option<PathBuf>,
         match arg.as_str() {
             "-h" | "--help" => {
                 println!("{USAGE}");
+                return Ok(None);
+            }
+            "--print-config" => {
+                print!("{}", config::DEMO_CONFIG);
                 return Ok(None);
             }
             "-V" | "--version" => {

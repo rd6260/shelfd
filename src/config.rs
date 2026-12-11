@@ -108,6 +108,9 @@ pub struct LibraryConfig {
 #[derive(Debug)]
 pub enum ConfigError {
     Io(PathBuf, std::io::Error),
+    /// The config is missing and the demo config could not be written there
+    /// (e.g. /etc under a read-only systemd sandbox).
+    CannotCreate(PathBuf, std::io::Error),
     Parse(PathBuf, toml::de::Error),
     Env(String),
     Invalid(String),
@@ -117,6 +120,12 @@ impl fmt::Display for ConfigError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Io(p, e) => write!(f, "{}: {e}", p.display()),
+            Self::CannotCreate(p, e) => write!(
+                f,
+                "no config at {0} and cannot create one ({e}); write it with: \
+                 shelfd --print-config > {0}",
+                p.display()
+            ),
             Self::Parse(p, e) => write!(f, "invalid config {}: {e}", p.display()),
             Self::Env(msg) => write!(f, "invalid environment override: {msg}"),
             Self::Invalid(msg) => write!(f, "invalid config: {msg}"),
@@ -140,9 +149,10 @@ pub fn load(path: &Path, env: impl Fn(&str) -> Option<String>) -> Result<Loaded,
         false
     } else {
         if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| ConfigError::Io(parent.into(), e))?;
+            std::fs::create_dir_all(parent)
+                .map_err(|e| ConfigError::CannotCreate(path.into(), e))?;
         }
-        std::fs::write(path, DEMO_CONFIG).map_err(|e| ConfigError::Io(path.into(), e))?;
+        std::fs::write(path, DEMO_CONFIG).map_err(|e| ConfigError::CannotCreate(path.into(), e))?;
         true
     };
     let text = std::fs::read_to_string(path).map_err(|e| ConfigError::Io(path.into(), e))?;
@@ -440,5 +450,23 @@ mod tests {
         let loaded = load(&path, &env).unwrap();
         assert!(!loaded.created);
         assert_eq!(loaded.config.server.port, 1234);
+    }
+
+    #[test]
+    fn missing_config_in_unwritable_dir_says_how_to_create_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o555)).unwrap();
+        let path = dir.path().join("config.toml");
+        let result = load(&path, env_of(&[("HOME", "/h")]));
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+        if std::fs::exists(&path).unwrap() {
+            return; // running as root: permissions don't apply
+        }
+        let msg = result
+            .err()
+            .expect("cannot write the demo config")
+            .to_string();
+        assert!(msg.contains("shelfd --print-config >"), "{msg}");
     }
 }
