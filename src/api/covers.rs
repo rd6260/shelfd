@@ -11,6 +11,7 @@ use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 
 use super::ApiPath;
+use super::caching::{etag_matches, set_cache_headers};
 use crate::auth::AuthUser;
 use crate::cache::thumbs::ThumbError;
 use crate::error::{AppError, AppResult};
@@ -61,16 +62,7 @@ async fn cover_response(
     headers: &HeaderMap,
 ) -> AppResult<Response> {
     let etag = format!("\"c{}-{}\"", item.id, item.version());
-    let cache_control = if requested_version == Some(current_version) {
-        "private, max-age=31536000, immutable"
-    } else {
-        "private, no-cache"
-    };
-    let not_modified = headers
-        .get(header::IF_NONE_MATCH)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.split(',').any(|t| t.trim() == etag || t.trim() == "*"));
-    let mut res = if not_modified {
+    let mut res = if etag_matches(headers, &etag) {
         StatusCode::NOT_MODIFIED.into_response()
     } else {
         let path = state
@@ -90,14 +82,6 @@ async fn cover_response(
             .insert(header::CONTENT_TYPE, HeaderValue::from_static("image/jpeg"));
         res
     };
-    let h = res.headers_mut();
-    h.insert(
-        header::ETAG,
-        HeaderValue::from_str(&etag).map_err(AppError::internal)?,
-    );
-    h.insert(
-        header::CACHE_CONTROL,
-        HeaderValue::from_static(cache_control),
-    );
+    set_cache_headers(&mut res, &etag, requested_version == Some(current_version));
     Ok(res)
 }

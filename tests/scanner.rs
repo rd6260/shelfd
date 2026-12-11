@@ -279,8 +279,8 @@ async fn changed_files_are_reinspected() {
         .fetch_one(&app.state.db)
         .await
         .unwrap();
-    // Pretend the pages were extracted before the change.
-    sqlx::query("INSERT INTO page_cache VALUES (?, 1, 1, 1, 0, 0)")
+    // Pretend page sizes were recorded before the change.
+    sqlx::query("UPDATE pages SET width = 2, height = 3 WHERE item_id = ?")
         .bind(id)
         .execute(&app.state.db)
         .await
@@ -307,12 +307,13 @@ async fn changed_files_are_reinspected() {
         .await
         .unwrap();
     assert_eq!(pages, 5);
-    let cached: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM page_cache WHERE item_id = ?")
-        .bind(id)
-        .fetch_one(&app.state.db)
-        .await
-        .unwrap();
-    assert_eq!(cached, 0, "stale extraction dropped");
+    let sized: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM pages WHERE item_id = ? AND width IS NOT NULL")
+            .bind(id)
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(sized, 0, "stale page sizes dropped");
     assert_eq!(items(&app, "Berserk").await[1].5, 3);
 }
 

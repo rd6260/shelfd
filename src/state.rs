@@ -6,6 +6,7 @@ use crate::cache::thumbs::Thumbnails;
 use crate::config::Config;
 use crate::db::Db;
 use crate::formats::Registry;
+use crate::library::pages::SourcePool;
 use crate::library::scanner::ScanManager;
 
 /// Shared application state handed to every handler.
@@ -18,6 +19,7 @@ pub struct AppState {
     pub registry: Arc<Registry>,
     pub scans: Arc<ScanManager>,
     pub thumbs: Arc<Thumbnails>,
+    pub sources: Arc<SourcePool>,
 }
 
 impl AppState {
@@ -31,6 +33,7 @@ impl AppState {
             registry: Arc::default(),
             scans: Arc::default(),
             thumbs,
+            sources: Arc::default(),
         }
     }
 }

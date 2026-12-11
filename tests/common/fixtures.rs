@@ -57,3 +57,29 @@ pub fn write_zip(path: &Path, entries: &[(&str, &[u8])]) {
 pub fn comic_info(fields: &str) -> Vec<u8> {
     format!(r#"<?xml version="1.0" encoding="utf-8"?><ComicInfo>{fields}</ComicInfo>"#).into_bytes()
 }
+
+/// Like [`write_zip`] but every entry is deflated.
+pub fn write_zip_deflated(path: &Path, entries: &[(&str, &[u8])]) {
+    let mut zip = ZipWriter::new(std::fs::File::create(path).unwrap());
+    let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+    for (name, data) in entries {
+        zip.start_file(*name, opts).unwrap();
+        zip.write_all(data).unwrap();
+    }
+    zip.finish().unwrap();
+}
+
+/// A JPEG whose size marker sits after ~130 KB of padding segments, beyond
+/// the header bytes read for page sizes.
+pub fn jpeg_with_big_header(w: u32, h: u32) -> Vec<u8> {
+    let base = jpeg(w, h, 1);
+    let mut out = base[..2].to_vec(); // SOI
+    for _ in 0..2 {
+        let payload = vec![0u8; 65_000];
+        out.extend_from_slice(&[0xFF, 0xEF]); // APP15: ignored by decoders
+        out.extend_from_slice(&((payload.len() + 2) as u16).to_be_bytes());
+        out.extend_from_slice(&payload);
+    }
+    out.extend_from_slice(&base[2..]);
+    out
+}

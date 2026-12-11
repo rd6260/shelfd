@@ -32,7 +32,8 @@ On first run a commented demo config is written to the config path. Add one
 
 Every setting can be overridden with `SHELFD_*` environment variables, see the demo config.
 Data lives in `storage.data_dir` (default `~/.local/share/shelfd`): the SQLite
-database `shelfd.db` and `cache/` (thumbnails, extracted pages).
+database `shelfd.db`, the token signing key `jwt.key` and `cache/thumbs/` (cover thumbnails).
+Pages are never extracted: they are read straight from the archive on demand.
 
 ## Library layout
 
@@ -90,7 +91,8 @@ Authenticated routes take `Authorization: Bearer <token>`.
 | `GET /libraries` | user | `[{id, name, series_count, last_scan_at}]` |
 | `GET /series` | user | `?library_id=&sort=name\|added\|updated&offset=&limit=` (limit 1-500, default 100); `{total, offset, limit, series: [...]}` with item/unread counts and cover URL |
 | `GET /series/{id}` | user | series, your reader prefs, and its items in reading order with your progress |
-| `GET /items/{id}` | user | item detail: pages (`width`/`height` once extracted), progress, authors, `prev_item_id`/`next_item_id` |
+| `GET /items/{id}` | user | item detail: pages with `width`/`height` (read once, on first open) and `url`, progress, authors, `prev_item_id`/`next_item_id` |
+| `GET /items/{id}/pages/{n}` | user | page image, read straight from the archive; use the `url` listed in item detail (versioned, cacheable for a year). 409 if the file changed since the last scan (a rescan is started) |
 | `GET /items/{id}/cover` | user | JPEG thumbnail (480 px wide); ETag, `?v=<version>` makes it cacheable for a year |
 | `GET /series/{id}/cover` | user | cover of the series' first item in reading order |
 | `POST /admin/scan` | admin | start a rescan in the background (202) |

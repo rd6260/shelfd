@@ -2,6 +2,7 @@
 
 pub mod browse;
 pub mod naming;
+pub mod pages;
 pub mod scanner;
 
 use serde::Serialize;
@@ -119,4 +120,12 @@ pub async fn series_cover_item(db: &Db, series_id: i64) -> sqlx::Result<Option<i
     )
     .fetch_optional(db)
     .await
+}
+
+/// A file's modification time in unix ms, the unit stored in `items.mtime`.
+pub fn mtime_ms(meta: &std::fs::Metadata) -> i64 {
+    meta.modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_millis() as i64)
 }

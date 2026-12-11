@@ -118,9 +118,19 @@ pub struct SeriesDetail {
 pub struct PageDto {
     pub index: i64,
     pub mime: String,
-    /// Known once the item's pages have been extracted.
+    /// Read from the image header when the item is first opened; `null`
+    /// only if the header could not be read.
     pub width: Option<i64>,
     pub height: Option<i64>,
+    /// Versioned, so it can be cached for a year.
+    pub url: String,
+}
+
+struct PageRow {
+    index: i64,
+    mime: String,
+    width: Option<i64>,
+    height: Option<i64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -401,12 +411,23 @@ pub async fn item_detail(db: &Db, user_id: i64, item_id: i64) -> sqlx::Result<Op
         .unwrap_or_default();
 
     let pages = sqlx::query_as!(
-        PageDto,
+        PageRow,
         r#"SELECT idx AS "index!: i64", mime, width, height FROM pages WHERE item_id = ? ORDER BY idx"#,
         item_id
     )
     .fetch_all(db)
     .await?;
+    let v = version(row.mtime, row.size_bytes);
+    let pages = pages
+        .into_iter()
+        .map(|p| PageDto {
+            url: format!("/api/v1/items/{item_id}/pages/{}?v={v}", p.index),
+            index: p.index,
+            mime: p.mime,
+            width: p.width,
+            height: p.height,
+        })
+        .collect();
 
     Ok(Some(ItemDetail {
         item: row.summary(),

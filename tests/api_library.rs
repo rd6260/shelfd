@@ -319,9 +319,8 @@ async fn item_detail_has_pages_neighbours_and_metadata() {
     assert_eq!(pages[0]["index"], 0);
     assert_eq!(pages[0]["mime"], "image/png");
     assert_eq!(
-        pages[0]["width"],
-        Value::Null,
-        "dimensions come with extraction"
+        (pages[0]["width"].as_i64(), pages[0]["height"].as_i64()),
+        (Some(4), Some(6))
     );
     assert!(it["size_bytes"].as_i64().unwrap() > 0);
 

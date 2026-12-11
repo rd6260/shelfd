@@ -12,12 +12,12 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 
-use super::{Library, naming};
+use super::{Library, mtime_ms, naming};
 use crate::db::{Db, now_ms};
 use crate::formats::sniff::is_junk;
 use crate::formats::{FormatError, ImageKind, Inspection, Registry, natsort};
@@ -80,13 +80,6 @@ struct Entry {
     name: String,
     path: PathBuf,
     meta: fs::Metadata,
-}
-
-fn mtime_ms(meta: &fs::Metadata) -> i64 {
-    meta.modified()
-        .ok()
-        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-        .map_or(0, |d| d.as_millis() as i64)
 }
 
 fn ext_of(name: &str) -> String {
@@ -560,11 +553,8 @@ async fn sync_series(
             report.items_added += 1;
         }
 
-        // Replace the page index; extracted pages of the old version are stale.
+        // Replace the page index (and with it any recorded page sizes).
         sqlx::query!("DELETE FROM pages WHERE item_id = ?", item_id)
-            .execute(&mut *tx)
-            .await?;
-        sqlx::query!("DELETE FROM page_cache WHERE item_id = ?", item_id)
             .execute(&mut *tx)
             .await?;
         for (idx, page) in ins.pages.iter().enumerate() {

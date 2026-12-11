@@ -17,7 +17,7 @@ pub const DEFAULT_PORT: u16 = 8420;
 pub const DEMO_CONFIG: &str = r#"# shelfd configuration
 #
 # Every value can be overridden with an environment variable:
-#   SHELFD_HOST, SHELFD_PORT, SHELFD_DATA_DIR, SHELFD_PAGE_CACHE_MAX_GB,
+#   SHELFD_HOST, SHELFD_PORT, SHELFD_DATA_DIR,
 #   SHELFD_SCAN_INTERVAL_MINUTES, SHELFD_SCAN_ON_STARTUP,
 #   SHELFD_LIBRARIES   ("Name=/path;Other=/other/path", replaces all [[library]] entries)
 
@@ -26,12 +26,9 @@ host = "0.0.0.0"
 port = 8420
 
 [storage]
-# Holds the database and the cache (thumbnails, extracted pages).
+# Holds the database and the thumbnail cache.
 # Defaults to $XDG_DATA_HOME/shelfd (~/.local/share/shelfd) when unset.
 # data_dir = "/var/lib/shelfd"
-
-# Extracted CBZ pages are evicted least-recently-opened first above this size.
-page_cache_max_gb = 10
 
 [scan]
 # Rescan all libraries every N minutes. 0 disables periodic scans.
@@ -78,21 +75,11 @@ impl Default for ServerConfig {
     }
 }
 
-#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields, default)]
 pub struct StorageConfig {
     /// Resolved to a concrete path by [`Config::finalize`].
     pub data_dir: Option<PathBuf>,
-    pub page_cache_max_gb: f64,
-}
-
-impl Default for StorageConfig {
-    fn default() -> Self {
-        Self {
-            data_dir: None,
-            page_cache_max_gb: 10.0,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]
@@ -207,9 +194,6 @@ impl Config {
         if let Some(v) = env("SHELFD_DATA_DIR") {
             self.storage.data_dir = Some(v.into());
         }
-        if let Some(v) = env("SHELFD_PAGE_CACHE_MAX_GB") {
-            self.storage.page_cache_max_gb = parsed("SHELFD_PAGE_CACHE_MAX_GB", &v)?;
-        }
         if let Some(v) = env("SHELFD_SCAN_INTERVAL_MINUTES") {
             self.scan.interval_minutes = parsed("SHELFD_SCAN_INTERVAL_MINUTES", &v)?;
         }
@@ -238,9 +222,6 @@ impl Config {
         }
         if self.server.host.trim().is_empty() {
             return invalid("server.host must not be empty".into());
-        }
-        if !(self.storage.page_cache_max_gb.is_finite() && self.storage.page_cache_max_gb >= 0.0) {
-            return invalid("storage.page_cache_max_gb must be >= 0".into());
         }
         if let Some(d) = &self.storage.data_dir
             && !d.is_absolute()
@@ -286,10 +267,6 @@ impl Config {
 
     pub fn cache_dir(&self) -> PathBuf {
         self.data_dir().join("cache")
-    }
-
-    pub fn page_cache_max_bytes(&self) -> u64 {
-        (self.storage.page_cache_max_gb * 1024.0 * 1024.0 * 1024.0) as u64
     }
 }
 
@@ -372,6 +349,8 @@ mod tests {
     #[test]
     fn rejects_unknown_keys() {
         assert!(Config::parse("[server]\nprot = 1\n").is_err());
+        // A removed setting is an error too, rather than silently ignored.
+        assert!(Config::parse("[storage]\npage_cache_max_gb = 10\n").is_err());
     }
 
     #[test]
@@ -383,7 +362,6 @@ mod tests {
             ("SHELFD_DATA_DIR", "/var/lib/shelfd"),
             ("SHELFD_SCAN_INTERVAL_MINUTES", "0"),
             ("SHELFD_SCAN_ON_STARTUP", "false"),
-            ("SHELFD_PAGE_CACHE_MAX_GB", "2.5"),
             ("SHELFD_LIBRARIES", "Manga=/srv/manga; /srv/Comics ;"),
         ]);
         cfg.apply_env(&env).unwrap();
@@ -393,7 +371,6 @@ mod tests {
         assert_eq!(cfg.data_dir(), Path::new("/var/lib/shelfd"));
         assert_eq!(cfg.scan.interval_minutes, 0);
         assert!(!cfg.scan.on_startup);
-        assert_eq!(cfg.page_cache_max_bytes(), 2_684_354_560);
         assert_eq!(
             cfg.libraries,
             vec![
@@ -424,7 +401,6 @@ mod tests {
         for bad in [
             "[server]\nport = 0\n",
             "[storage]\ndata_dir = \"relative\"\n",
-            "[storage]\npage_cache_max_gb = -1\n",
             "[[library]]\nname = \"A\"\npath = \"rel/path\"\n",
             "[[library]]\nname = \" \"\npath = \"/a\"\n",
             "[[library]]\nname = \"A\"\npath = \"/a\"\n[[library]]\nname = \"a\"\npath = \"/b\"\n",

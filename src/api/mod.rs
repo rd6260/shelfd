@@ -2,8 +2,10 @@
 
 mod admin;
 mod auth;
+mod caching;
 mod covers;
 mod library;
+mod pages;
 
 use axum::extract::{FromRequest, FromRequestParts, Path, Request, State};
 use axum::http::request::Parts;
@@ -37,6 +39,7 @@ pub fn router(state: AppState) -> Router {
         .route("/series", get(library::series_list))
         .route("/series/{id}", get(library::series_detail))
         .route("/items/{id}", get(library::item_detail))
+        .route("/items/{id}/pages/{n}", get(pages::page))
         .route("/series/{id}/cover", get(covers::series_cover))
         .route("/items/{id}/cover", get(covers::item_cover));
     Router::new()

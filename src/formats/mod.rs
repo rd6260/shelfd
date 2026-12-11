@@ -136,6 +136,13 @@ pub enum Content {
 pub trait PagedSource: Send {
     fn pages(&self) -> &[PageEntry];
     fn read_page(&mut self, index: usize) -> Result<Vec<u8>, FormatError>;
+
+    /// At most the first `max` bytes of a page: enough to read its header.
+    fn read_page_head(&mut self, index: usize, max: usize) -> Result<Vec<u8>, FormatError> {
+        let mut bytes = self.read_page(index)?;
+        bytes.truncate(max);
+        Ok(bytes)
+    }
 }
 
 pub trait Format: Send + Sync {

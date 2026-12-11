@@ -35,7 +35,6 @@ async fn migrations_apply_and_pragmas_are_set() {
         [
             "items",
             "libraries",
-            "page_cache",
             "pages",
             "progress",
             "series",

@@ -8,6 +8,7 @@ use super::{ApiPath, ApiQuery};
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::library::browse::{self, ItemDetail, LibraryDto, SeriesDetail, SeriesPage, SeriesSort};
+use crate::library::{self, pages};
 use crate::state::AppState;
 
 pub const DEFAULT_LIMIT: i64 = 100;
@@ -64,11 +65,16 @@ pub async fn series_detail(
         .ok_or_else(|| AppError::not_found("no such series"))
 }
 
+/// Item detail. The first time an item is opened its page sizes are read
+/// (image headers only) and stored, so clients can lay out pages up front.
 pub async fn item_detail(
     user: AuthUser,
     State(state): State<AppState>,
     ApiPath(id): ApiPath<i64>,
 ) -> AppResult<Json<ItemDetail>> {
+    if let Some(item) = library::item_source(&state.db, id).await? {
+        pages::ensure_dimensions(&state.db, &state.sources, &state.registry, &item).await?;
+    }
     browse::item_detail(&state.db, user.id, id)
         .await?
         .map(Json)

@@ -129,4 +129,18 @@ impl PagedSource for ImageDirSource {
         let size = file.metadata()?.len();
         read_limited(file, &page.name, size)
     }
+
+    fn read_page_head(&mut self, index: usize, max: usize) -> Result<Vec<u8>, FormatError> {
+        use std::io::Read;
+        let count = self.pages.len();
+        let page = self
+            .pages
+            .get(index)
+            .ok_or(FormatError::PageOutOfRange { index, count })?;
+        let mut head = Vec::with_capacity(max);
+        fs::File::open(self.dir.join(&page.name))?
+            .take(max as u64)
+            .read_to_end(&mut head)?;
+        Ok(head)
+    }
 }

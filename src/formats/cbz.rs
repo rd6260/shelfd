@@ -157,4 +157,19 @@ impl PagedSource for CbzSource {
         let size = entry.size();
         read_limited(entry, &self.pages[index].name, size)
     }
+
+    fn read_page_head(&mut self, index: usize, max: usize) -> Result<Vec<u8>, FormatError> {
+        use std::io::Read;
+        let count = self.pages.len();
+        let zip_index = *self
+            .indices
+            .get(index)
+            .ok_or(FormatError::PageOutOfRange { index, count })?;
+        let mut head = Vec::with_capacity(max);
+        self.archive
+            .by_index(zip_index)?
+            .take(max as u64)
+            .read_to_end(&mut head)?;
+        Ok(head)
+    }
 }
