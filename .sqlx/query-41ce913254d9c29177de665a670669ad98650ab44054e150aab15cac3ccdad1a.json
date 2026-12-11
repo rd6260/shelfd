@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT EXISTS (SELECT 1 FROM users) AS \"any: bool\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "any: bool",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "41ce913254d9c29177de665a670669ad98650ab44054e150aab15cac3ccdad1a"
+}

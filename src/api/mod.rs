@@ -1,14 +1,32 @@
 //! HTTP API, versioned under `/api/v1`.
 
-use axum::routing::get;
+mod admin;
+mod auth;
+
+use axum::extract::{FromRequest, FromRequestParts, Path, Request, State};
+use axum::http::request::Parts;
+use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use serde::Serialize;
+use serde::de::DeserializeOwned;
 
-use crate::error::AppError;
+use crate::error::{AppError, AppResult};
 use crate::state::AppState;
+use crate::users;
 
 pub fn router(state: AppState) -> Router {
-    let v1 = Router::new().route("/health", get(health));
+    let v1 = Router::new()
+        .route("/health", get(health))
+        .route("/auth/setup", post(auth::setup))
+        .route("/auth/login", post(auth::login))
+        .route("/auth/me", get(auth::me))
+        .route("/auth/pin", put(auth::change_pin))
+        .route(
+            "/admin/users",
+            get(admin::list_users).post(admin::create_user),
+        )
+        .route("/admin/users/{id}", delete(admin::delete_user))
+        .route("/admin/users/{id}/pin", put(admin::set_user_pin));
     Router::new()
         .nest("/api/v1", v1)
         .fallback(|| async { AppError::not_found("no such route") })
@@ -19,11 +37,42 @@ pub fn router(state: AppState) -> Router {
 pub struct Health {
     pub status: &'static str,
     pub version: &'static str,
+    /// True until the first (admin) account is created via `POST /auth/setup`.
+    pub needs_setup: bool,
 }
 
-async fn health() -> Json<Health> {
-    Json(Health {
+async fn health(State(state): State<AppState>) -> AppResult<Json<Health>> {
+    Ok(Json(Health {
         status: "ok",
         version: env!("CARGO_PKG_VERSION"),
-    })
+        needs_setup: !users::any_exist(&state.db).await?,
+    }))
+}
+
+/// `Json` whose rejections use the API's JSON error format.
+pub struct ApiJson<T>(pub T);
+
+impl<T: DeserializeOwned, S: Send + Sync> FromRequest<S> for ApiJson<T> {
+    type Rejection = AppError;
+
+    async fn from_request(req: Request, state: &S) -> Result<Self, AppError> {
+        Json::<T>::from_request(req, state)
+            .await
+            .map(|Json(v)| ApiJson(v))
+            .map_err(|e| AppError::BadRequest(e.body_text()))
+    }
+}
+
+/// `Path` whose rejections use the API's JSON error format.
+pub struct ApiPath<T>(pub T);
+
+impl<T: DeserializeOwned + Send, S: Send + Sync> FromRequestParts<S> for ApiPath<T> {
+    type Rejection = AppError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, AppError> {
+        Path::<T>::from_request_parts(parts, state)
+            .await
+            .map(|Path(v)| ApiPath(v))
+            .map_err(|e| AppError::BadRequest(e.body_text()))
+    }
 }

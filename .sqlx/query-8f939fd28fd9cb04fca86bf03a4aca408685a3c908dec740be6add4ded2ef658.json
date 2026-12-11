@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE users SET pin_hash = ?, token_version = token_version + 1 WHERE id = ?\n         RETURNING token_version",
+  "describe": {
+    "columns": [
+      {
+        "name": "token_version",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "token_version"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "8f939fd28fd9cb04fca86bf03a4aca408685a3c908dec740be6add4ded2ef658"
+}

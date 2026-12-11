@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO users (username, pin_hash, is_admin, created_at)\n         SELECT ?, ?, 1, ? WHERE NOT EXISTS (SELECT 1 FROM users)\n         RETURNING id",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "f594e79bdd91a31707ad30da4d583b817cd67e543af8ee90f2c70f04cb81489f"
+}

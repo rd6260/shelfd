@@ -1,3 +1,4 @@
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -89,6 +90,11 @@ async fn run(config_path: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
         .await
         .map_err(|e| format!("opening database {}: {e}", db_path.display()))?;
     shelfd::library::sync_from_config(&db, &cfg.libraries).await?;
+    let tokens = shelfd::auth::token::TokenKeys::load_or_create(cfg.data_dir())
+        .map_err(|e| format!("token signing key: {e}"))?;
+    if !shelfd::users::any_exist(&db).await? {
+        tracing::info!("no accounts yet: create the admin account from the Shelf app");
+    }
 
     if cfg.libraries.is_empty() {
         tracing::warn!(
@@ -114,10 +120,13 @@ async fn run(config_path: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
         .map_err(|e| format!("binding {addr}: {e}"))?;
     tracing::info!("listening on http://{}", listener.local_addr()?);
 
-    let app = shelfd::api::router(AppState::new(cfg, db));
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
-        .await?;
+    let app = shelfd::api::router(AppState::new(cfg, db, tokens));
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown_signal())
+    .await?;
     tracing::info!("shut down");
     Ok(())
 }

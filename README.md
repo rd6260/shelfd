@@ -36,4 +36,22 @@ database `shelfd.db` and `cache/` (thumbnails, extracted pages).
 
 ## API
 
-JSON under `/api/v1`. `GET /api/v1/health` returns `{"status":"ok","version":"..."}`.
+JSON under `/api/v1`. Errors look like `{"error": {"code": "not_found", "message": "..."}}`.
+Authenticated routes take `Authorization: Bearer <token>`.
+
+| Route | Auth | |
+|---|---|---|
+| `GET /health` | none | `{status, version, needs_setup}` |
+| `POST /auth/setup` | none | `{username, pin}` creates the first account as admin; only while no users exist |
+| `POST /auth/login` | none | `{username, pin}` returns `{token, expires_at, user}` |
+| `GET /auth/me` | user | |
+| `PUT /auth/pin` | user | `{current_pin, new_pin}` revokes all your tokens, returns a fresh session |
+| `GET /admin/users` | admin | |
+| `POST /admin/users` | admin | `{username, pin, is_admin?}` |
+| `DELETE /admin/users/{id}` | admin | not yourself |
+| `PUT /admin/users/{id}/pin` | admin | `{pin}` signs that user out everywhere |
+
+PINs are exactly 4 digits, stored as argon2id hashes. Tokens are HS256, valid 90 days,
+signed with a random key generated into `<data_dir>/jwt.key`. Failed logins are throttled:
+5 failures lock a username for 1 minute, doubling per further 5 up to 1 hour; one client IP
+gets 30 failures per 15 minutes. The counters are in memory and reset on restart.

@@ -1,10 +1,15 @@
 //! Shared helpers for integration tests.
 #![allow(dead_code)]
 
+use std::net::SocketAddr;
+
 use axum::Router;
 use axum::body::Body;
-use axum::http::{Request, StatusCode};
+use axum::extract::ConnectInfo;
+use axum::http::{HeaderMap, Method, Request, StatusCode};
 use http_body_util::BodyExt;
+use serde_json::{Value, json};
+use shelfd::auth::token::TokenKeys;
 use shelfd::config::Config;
 use shelfd::state::AppState;
 use tempfile::TempDir;
@@ -19,11 +24,20 @@ pub async fn temp_db() -> (shelfd::db::Db, TempDir) {
     (db, dir)
 }
 
+pub struct Response {
+    pub status: StatusCode,
+    pub headers: HeaderMap,
+    pub json: Value,
+}
+
 pub struct TestApp {
     pub router: Router,
     pub state: AppState,
     pub dir: TempDir,
 }
+
+pub const ADMIN: &str = "admin";
+pub const ADMIN_PIN: &str = "1234";
 
 impl TestApp {
     pub async fn new() -> Self {
@@ -35,17 +49,105 @@ impl TestApp {
         let db = shelfd::db::connect(&cfg.data_dir().join(shelfd::db::DB_FILE))
             .await
             .unwrap();
-        let state = AppState::new(cfg, db);
+        let tokens = TokenKeys::load_or_create(cfg.data_dir()).unwrap();
+        let state = AppState::new(cfg, db, tokens);
         let router = shelfd::api::router(state.clone());
         Self { router, state, dir }
     }
 
-    pub async fn get_json(&self, uri: &str) -> (StatusCode, serde_json::Value) {
-        let req = Request::get(uri).body(Body::empty()).unwrap();
+    /// A new app whose admin account is already set up. Returns the admin token.
+    pub async fn with_admin() -> (Self, String) {
+        let app = Self::new().await;
+        let res = app
+            .post(
+                "/api/v1/auth/setup",
+                None,
+                json!({"username": ADMIN, "pin": ADMIN_PIN}),
+            )
+            .await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+        let token = res.json["token"].as_str().unwrap().to_string();
+        (app, token)
+    }
+
+    /// Send a request from `ip` (127.0.0.1 if `None`).
+    pub async fn request_from(
+        &self,
+        method: Method,
+        uri: &str,
+        token: Option<&str>,
+        body: Option<Value>,
+        ip: Option<&str>,
+    ) -> Response {
+        let mut req = Request::builder().method(method).uri(uri);
+        if let Some(t) = token {
+            req = req.header("authorization", format!("Bearer {t}"));
+        }
+        let body = match body {
+            Some(v) => {
+                req = req.header("content-type", "application/json");
+                Body::from(v.to_string())
+            }
+            None => Body::empty(),
+        };
+        let mut req = req.body(body).unwrap();
+        let addr: SocketAddr = format!("{}:5000", ip.unwrap_or("127.0.0.1"))
+            .parse()
+            .unwrap();
+        req.extensions_mut().insert(ConnectInfo(addr));
         let res = self.router.clone().oneshot(req).await.unwrap();
         let status = res.status();
+        let headers = res.headers().clone();
         let bytes = res.into_body().collect().await.unwrap().to_bytes();
-        let json = serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null);
-        (status, json)
+        let json = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        Response {
+            status,
+            headers,
+            json,
+        }
+    }
+
+    pub async fn request(
+        &self,
+        method: Method,
+        uri: &str,
+        token: Option<&str>,
+        body: Option<Value>,
+    ) -> Response {
+        self.request_from(method, uri, token, body, None).await
+    }
+
+    pub async fn get(&self, uri: &str, token: Option<&str>) -> Response {
+        self.request(Method::GET, uri, token, None).await
+    }
+
+    pub async fn post(&self, uri: &str, token: Option<&str>, body: Value) -> Response {
+        self.request(Method::POST, uri, token, Some(body)).await
+    }
+
+    pub async fn put(&self, uri: &str, token: Option<&str>, body: Value) -> Response {
+        self.request(Method::PUT, uri, token, Some(body)).await
+    }
+
+    pub async fn delete(&self, uri: &str, token: Option<&str>) -> Response {
+        self.request(Method::DELETE, uri, token, None).await
+    }
+
+    pub async fn get_json(&self, uri: &str) -> (StatusCode, Value) {
+        let r = self.get(uri, None).await;
+        (r.status, r.json)
+    }
+
+    /// Log in and return the token, asserting success.
+    pub async fn login(&self, username: &str, pin: &str) -> String {
+        let res = self
+            .post(
+                "/api/v1/auth/login",
+                None,
+                json!({"username": username, "pin": pin}),
+            )
+            .await;
+        assert_eq!(res.status, StatusCode::OK, "login {username}: {}", res.json);
+        res.json["token"].as_str().unwrap().to_string()
     }
 }

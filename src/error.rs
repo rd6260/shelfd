@@ -1,8 +1,10 @@
 //! API error type. Every error response has the shape
 //! `{"error": {"code": "not_found", "message": "..."}}`.
 
+use std::time::Duration;
+
 use axum::Json;
-use axum::http::StatusCode;
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde_json::json;
 
@@ -13,7 +15,8 @@ pub enum AppError {
     Forbidden(String),
     NotFound(String),
     Conflict(String),
-    TooManyRequests(String),
+    /// 429 with a `Retry-After` header.
+    RateLimited(Duration),
     Internal(String),
 }
 
@@ -33,7 +36,11 @@ impl AppError {
             Self::Forbidden(m) => (StatusCode::FORBIDDEN, "forbidden", m),
             Self::NotFound(m) => (StatusCode::NOT_FOUND, "not_found", m),
             Self::Conflict(m) => (StatusCode::CONFLICT, "conflict", m),
-            Self::TooManyRequests(m) => (StatusCode::TOO_MANY_REQUESTS, "too_many_requests", m),
+            Self::RateLimited(_) => (
+                StatusCode::TOO_MANY_REQUESTS,
+                "rate_limited",
+                "too many failed attempts, try again later",
+            ),
             Self::Internal(m) => (StatusCode::INTERNAL_SERVER_ERROR, "internal", m),
         }
     }
@@ -58,11 +65,24 @@ impl IntoResponse for AppError {
         } else {
             msg
         };
-        (
+        let mut res = (
             status,
             Json(json!({ "error": { "code": code, "message": msg } })),
         )
-            .into_response()
+            .into_response();
+        if let Self::RateLimited(wait) = self {
+            // Round up so a client never retries a moment too early.
+            let secs = wait.as_secs() + u64::from(wait.subsec_nanos() > 0);
+            res.headers_mut()
+                .insert(header::RETRY_AFTER, HeaderValue::from(secs.max(1)));
+        }
+        res
+    }
+}
+
+impl From<sqlx::Error> for AppError {
+    fn from(e: sqlx::Error) -> Self {
+        Self::Internal(format!("database: {e}"))
     }
 }
 
