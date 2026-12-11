@@ -1,0 +1,98 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT item_id, page, locator, percent, completed AS \"completed: bool\", updated_at, device\n           FROM progress WHERE user_id = ? AND item_id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "item_id",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "progress",
+            "name": "item_id"
+          }
+        }
+      },
+      {
+        "name": "page",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "progress",
+            "name": "page"
+          }
+        }
+      },
+      {
+        "name": "locator",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "progress",
+            "name": "locator"
+          }
+        }
+      },
+      {
+        "name": "percent",
+        "ordinal": 3,
+        "type_info": "Float",
+        "origin": {
+          "Table": {
+            "table": "progress",
+            "name": "percent"
+          }
+        }
+      },
+      {
+        "name": "completed: bool",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "progress",
+            "name": "completed"
+          }
+        }
+      },
+      {
+        "name": "updated_at",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "progress",
+            "name": "updated_at"
+          }
+        }
+      },
+      {
+        "name": "device",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "progress",
+            "name": "device"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "6e85562b6318febae5fe3baefd25f3d26315720571a6d427e6ac3eaeb3b35923"
+}

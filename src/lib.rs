@@ -6,5 +6,6 @@ pub mod db;
 pub mod error;
 pub mod formats;
 pub mod library;
+pub mod progress;
 pub mod state;
 pub mod users;

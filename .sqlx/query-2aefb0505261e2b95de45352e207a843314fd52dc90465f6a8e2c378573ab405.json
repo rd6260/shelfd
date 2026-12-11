@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT s.id FROM series s\n         JOIN libraries l ON l.id = s.library_id AND l.removed_at IS NULL\n         WHERE s.id = ? AND s.missing_since IS NULL",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "series",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "2aefb0505261e2b95de45352e207a843314fd52dc90465f6a8e2c378573ab405"
+}

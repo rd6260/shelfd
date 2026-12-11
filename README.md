@@ -95,8 +95,34 @@ Authenticated routes take `Authorization: Bearer <token>`.
 | `GET /items/{id}/pages/{n}` | user | page image, read straight from the archive; use the `url` listed in item detail (versioned, cacheable for a year). 409 if the file changed since the last scan (a rescan is started) |
 | `GET /items/{id}/cover` | user | JPEG thumbnail (480 px wide); ETag, `?v=<version>` makes it cacheable for a year |
 | `GET /series/{id}/cover` | user | cover of the series' first item in reading order |
+| `GET /items/{id}/progress` | user | `{progress}`, `null` if never opened |
+| `PUT /items/{id}/progress` | user | `{page, completed?, updated_at, device?}`; see below. Returns `{applied, progress}` |
+| `DELETE /items/{id}/progress` | user | mark unread (writes a reset, see below) |
+| `GET /progress?since=<ms>` | user | `{server_time, progress: [...]}`: everything changed after `since`, oldest first |
+| `POST /series/{id}/read` | user | mark every item read; `{updated}` |
+| `POST /series/{id}/unread` | user | mark every item unread; `{updated}` |
+| `GET /series/{id}/prefs` | user | `{direction, reader_mode}`, each `null` for the default |
+| `PUT /series/{id}/prefs` | user | set them: `direction` `ltr`/`rtl`/`null`, `reader_mode` `paged`/`webtoon`/`null` |
 | `POST /admin/scan` | admin | start a rescan in the background (202) |
 | `GET /admin/scan` | admin | `{running, started_at, finished_at, last_report}` |
+
+### Reading progress
+
+Progress is per user and item. `page` is 0-based; the server derives `percent`, and an item
+counts as completed on its last page unless the client sends `completed: false`.
+
+Writes are **last-write-wins on the client's `updated_at`** (unix ms, the time the page was
+turned, not the time of the upload). A write not newer than the stored one is not applied:
+the response has `applied: false` and the server's copy, so a device that was offline catches
+up instead of overwriting newer reading done elsewhere. Timestamps more than 5 minutes in the
+future are clamped to server time, so a device with a wrong clock can't win every conflict.
+Marking unread stores a reset stamped now rather than deleting, so a late upload of an older
+position doesn't bring it back.
+
+To sync, a client keeps the `server_time` of its last `GET /progress?since=` and passes it
+as the next `since`.
+
+### Auth
 
 PINs are exactly 4 digits, stored as argon2id hashes. Tokens are HS256, valid 90 days,
 signed with a random key generated into `<data_dir>/jwt.key`. Failed logins are throttled:

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO progress (user_id, item_id, page, locator, percent, completed, updated_at, device)\n         VALUES (?1, ?2, NULL, NULL, 0, 0, ?3, NULL)\n         ON CONFLICT (user_id, item_id) DO UPDATE SET\n            page = NULL, locator = NULL, percent = 0, completed = 0, device = NULL,\n            updated_at = MAX(?3, progress.updated_at + 1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "925fde4f954d8709fdb1daf768a989b9d1ba9bf43e88733ddf514cf7eb12e638"
+}

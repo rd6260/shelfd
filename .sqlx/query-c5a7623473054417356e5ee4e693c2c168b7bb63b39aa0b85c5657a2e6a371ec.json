@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT i.page_count, i.reading_mode FROM items i\n         JOIN series s ON s.id = i.series_id AND s.missing_since IS NULL\n         JOIN libraries l ON l.id = s.library_id AND l.removed_at IS NULL\n         WHERE i.id = ? AND i.missing_since IS NULL",
+  "describe": {
+    "columns": [
+      {
+        "name": "page_count",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "items",
+            "name": "page_count"
+          }
+        }
+      },
+      {
+        "name": "reading_mode",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "items",
+            "name": "reading_mode"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      false
+    ]
+  },
+  "hash": "c5a7623473054417356e5ee4e693c2c168b7bb63b39aa0b85c5657a2e6a371ec"
+}

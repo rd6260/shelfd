@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO series_prefs (user_id, series_id, direction, reader_mode, updated_at)\n         VALUES (?, ?, ?, ?, ?)\n         ON CONFLICT (user_id, series_id) DO UPDATE SET\n            direction = excluded.direction, reader_mode = excluded.reader_mode,\n            updated_at = excluded.updated_at",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "c77478b8e2179836076d736f6711275a448181dc4f49f589cc99822e7e1f433f"
+}

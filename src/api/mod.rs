@@ -6,6 +6,7 @@ mod caching;
 mod covers;
 mod library;
 mod pages;
+mod progress;
 
 use axum::extract::{FromRequest, FromRequestParts, Path, Request, State};
 use axum::http::request::Parts;
@@ -40,6 +41,19 @@ pub fn router(state: AppState) -> Router {
         .route("/series/{id}", get(library::series_detail))
         .route("/items/{id}", get(library::item_detail))
         .route("/items/{id}/pages/{n}", get(pages::page))
+        .route(
+            "/items/{id}/progress",
+            get(progress::get_progress)
+                .put(progress::put_progress)
+                .delete(progress::reset_progress),
+        )
+        .route("/progress", get(progress::progress_since))
+        .route("/series/{id}/read", post(progress::mark_series_read))
+        .route("/series/{id}/unread", post(progress::mark_series_unread))
+        .route(
+            "/series/{id}/prefs",
+            get(progress::get_prefs).put(progress::put_prefs),
+        )
         .route("/series/{id}/cover", get(covers::series_cover))
         .route("/items/{id}/cover", get(covers::item_cover));
     Router::new()

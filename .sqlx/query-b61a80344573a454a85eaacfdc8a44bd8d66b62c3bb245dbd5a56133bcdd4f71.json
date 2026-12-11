@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE progress SET page = NULL, locator = NULL, percent = 0, completed = 0,\n                device = NULL, updated_at = MAX(?3, updated_at + 1)\n             WHERE user_id = ?1 AND (page IS NOT NULL OR locator IS NOT NULL OR percent > 0 OR completed = 1)\n               AND item_id IN (SELECT id FROM items WHERE series_id = ?2 AND missing_since IS NULL)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "b61a80344573a454a85eaacfdc8a44bd8d66b62c3bb245dbd5a56133bcdd4f71"
+}

@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT direction, reader_mode FROM series_prefs WHERE user_id = ? AND series_id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "direction",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "series_prefs",
+            "name": "direction"
+          }
+        }
+      },
+      {
+        "name": "reader_mode",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "series_prefs",
+            "name": "reader_mode"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      true,
+      true
+    ]
+  },
+  "hash": "f1fcc171f5bc901ccaaa7559dc7711fcfb48b952099ba6f056723dcefba5feb6"
+}
