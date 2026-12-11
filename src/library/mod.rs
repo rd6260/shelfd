@@ -1,5 +1,7 @@
 //! Libraries (configured root folders) and, later, scanning.
 
+pub mod naming;
+
 use serde::Serialize;
 
 use crate::config::LibraryConfig;
