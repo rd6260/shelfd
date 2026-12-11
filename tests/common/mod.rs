@@ -1,6 +1,8 @@
 //! Shared helpers for integration tests.
 #![allow(dead_code)]
 
+pub mod fixtures;
+
 use std::net::SocketAddr;
 
 use axum::Router;

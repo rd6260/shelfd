@@ -8,6 +8,7 @@ argon2 = "0.6"
 axum = "0.8.9"
 getrandom = "0.4"
 jsonwebtoken = { version = "12", default-features = false, features = ["rust_crypto"] }
+quick-xml = "0.42"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "sqlite-bundled", "macros", "migrate"] }
@@ -15,9 +16,11 @@ tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "signal",
 toml = "1.2.3"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt"] }
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [dev-dependencies]
 http-body-util = "0.1.5"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 tempfile = "3.27.0"
 tower = { version = "0.5.3", features = ["util"] }
 

@@ -34,6 +34,16 @@ Every setting can be overridden with `SHELFD_*` environment variables, see the d
 Data lives in `storage.data_dir` (default `~/.local/share/shelfd`): the SQLite
 database `shelfd.db` and `cache/` (thumbnails, extracted pages).
 
+## Formats
+
+- **CBZ / ZIP**: pages are the images inside, in natural order by path (`2.jpg` before `10.jpg`).
+- **Image folders**: a folder with images directly inside is one item.
+- `ComicInfo.xml` (in the archive root or the folder) supplies title, series, volume, number,
+  writers and reading direction (`<Manga>YesAndRightToLeft</Manga>` means RTL).
+- Page images: JPEG, PNG, WebP, GIF, BMP. AVIF and JPEG XL pages are skipped (the app cannot
+  display them). Hidden files, `__MACOSX/` and non-image entries are ignored.
+- Not yet: CBR/RAR, EPUB, PDF.
+
 ## API
 
 JSON under `/api/v1`. Errors look like `{"error": {"code": "not_found", "message": "..."}}`.
