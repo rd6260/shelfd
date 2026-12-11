@@ -65,3 +65,57 @@ pub async fn list(db: &Db) -> sqlx::Result<Vec<Library>> {
     .fetch_all(db)
     .await
 }
+
+/// Where an item's content lives and which version of it is current.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ItemSource {
+    pub id: i64,
+    pub format: String,
+    pub path: std::path::PathBuf,
+    pub size: i64,
+    pub mtime: i64,
+}
+
+impl ItemSource {
+    /// Changes whenever the file does: used in cache keys, ETags and `?v=`.
+    pub fn version(&self) -> String {
+        format!("{:x}{:x}", self.mtime, self.size)
+    }
+}
+
+/// An item that is present on disk, in a library still in the config.
+pub async fn item_source(db: &Db, item_id: i64) -> sqlx::Result<Option<ItemSource>> {
+    let row = sqlx::query!(
+        "SELECT i.id, i.format, i.rel_path, i.size_bytes, i.mtime, l.root_path
+         FROM items i
+         JOIN series s ON s.id = i.series_id
+         JOIN libraries l ON l.id = s.library_id
+         WHERE i.id = ? AND i.missing_since IS NULL AND s.missing_since IS NULL
+           AND l.removed_at IS NULL",
+        item_id
+    )
+    .fetch_optional(db)
+    .await?;
+    Ok(row.map(|r| ItemSource {
+        id: r.id,
+        format: r.format,
+        path: std::path::Path::new(&r.root_path).join(&r.rel_path),
+        size: r.size_bytes,
+        mtime: r.mtime,
+    }))
+}
+
+/// The first present item of a series in reading order: its cover is the series cover.
+pub async fn series_cover_item(db: &Db, series_id: i64) -> sqlx::Result<Option<i64>> {
+    sqlx::query_scalar!(
+        "SELECT i.id FROM items i
+         JOIN series s ON s.id = i.series_id
+         JOIN libraries l ON l.id = s.library_id
+         WHERE s.id = ? AND i.missing_since IS NULL AND s.missing_since IS NULL
+           AND l.removed_at IS NULL
+         ORDER BY i.sort_key LIMIT 1",
+        series_id
+    )
+    .fetch_optional(db)
+    .await
+}

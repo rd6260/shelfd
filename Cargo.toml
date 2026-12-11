@@ -7,6 +7,7 @@ edition = "2024"
 argon2 = "0.6"
 axum = "0.8.9"
 getrandom = "0.4"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp"] }
 jsonwebtoken = { version = "12", default-features = false, features = ["rust_crypto"] }
 quick-xml = "0.42"
 serde = { version = "1.0.230", features = ["derive"] }
@@ -20,13 +21,10 @@ zip = { version = "9", default-features = false, features = ["deflate-flate2-zli
 
 [dev-dependencies]
 http-body-util = "0.1.5"
-image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 tempfile = "3.27.0"
 tower = { version = "0.5.3", features = ["util"] }
 
-# Argon2 is unusably slow unoptimized; keep debug builds and tests fast.
-[profile.dev.package.argon2]
-opt-level = 3
-
-[profile.dev.package.blake2]
-opt-level = 3
+# Dependencies (argon2, image decoding, zip) are unusably slow unoptimized;
+# optimise them in debug builds too, keeping our own code fast to compile.
+[profile.dev.package."*"]
+opt-level = 2

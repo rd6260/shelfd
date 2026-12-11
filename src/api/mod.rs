@@ -2,6 +2,7 @@
 
 mod admin;
 mod auth;
+mod covers;
 
 use axum::extract::{FromRequest, FromRequestParts, Path, Request, State};
 use axum::http::request::Parts;
@@ -30,7 +31,9 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/admin/scan",
             get(admin::scan_status).post(admin::start_scan),
-        );
+        )
+        .route("/series/{id}/cover", get(covers::series_cover))
+        .route("/items/{id}/cover", get(covers::item_cover));
     Router::new()
         .nest("/api/v1", v1)
         .fallback(|| async { AppError::not_found("no such route") })

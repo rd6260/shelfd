@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use crate::auth::limiter::LoginLimiter;
 use crate::auth::token::TokenKeys;
+use crate::cache::thumbs::Thumbnails;
 use crate::config::Config;
 use crate::db::Db;
 use crate::formats::Registry;
@@ -16,10 +17,12 @@ pub struct AppState {
     pub limiter: Arc<LoginLimiter>,
     pub registry: Arc<Registry>,
     pub scans: Arc<ScanManager>,
+    pub thumbs: Arc<Thumbnails>,
 }
 
 impl AppState {
     pub fn new(config: Config, db: Db, tokens: TokenKeys) -> Self {
+        let thumbs = Arc::new(Thumbnails::new(&config.cache_dir()));
         Self {
             config: Arc::new(config),
             db,
@@ -27,6 +30,7 @@ impl AppState {
             limiter: Arc::default(),
             registry: Arc::default(),
             scans: Arc::default(),
+            thumbs,
         }
     }
 }

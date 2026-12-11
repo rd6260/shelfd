@@ -87,6 +87,8 @@ Authenticated routes take `Authorization: Bearer <token>`.
 | `POST /admin/users` | admin | `{username, pin, is_admin?}` |
 | `DELETE /admin/users/{id}` | admin | not yourself |
 | `PUT /admin/users/{id}/pin` | admin | `{pin}` signs that user out everywhere |
+| `GET /items/{id}/cover` | user | JPEG thumbnail (480 px wide); ETag, `?v=<version>` makes it cacheable for a year |
+| `GET /series/{id}/cover` | user | cover of the series' first item in reading order |
 | `POST /admin/scan` | admin | start a rescan in the background (202) |
 | `GET /admin/scan` | admin | `{running, started_at, finished_at, last_report}` |
 

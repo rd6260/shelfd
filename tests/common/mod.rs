@@ -30,6 +30,7 @@ pub struct Response {
     pub status: StatusCode,
     pub headers: HeaderMap,
     pub json: Value,
+    pub bytes: Vec<u8>,
 }
 
 pub struct TestApp {
@@ -121,16 +122,44 @@ impl TestApp {
             .parse()
             .unwrap();
         req.extensions_mut().insert(ConnectInfo(addr));
+        self.send(req).await
+    }
+
+    /// Send a fully built request.
+    pub async fn send(&self, req: Request<Body>) -> Response {
         let res = self.router.clone().oneshot(req).await.unwrap();
         let status = res.status();
         let headers = res.headers().clone();
-        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        let bytes = res.into_body().collect().await.unwrap().to_bytes().to_vec();
         let json = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
         Response {
             status,
             headers,
             json,
+            bytes,
         }
+    }
+
+    /// GET with a bearer token and extra headers.
+    pub async fn get_with(&self, uri: &str, token: &str, headers: &[(&str, &str)]) -> Response {
+        let mut req = Request::get(uri).header("authorization", format!("Bearer {token}"));
+        for (k, v) in headers {
+            req = req.header(*k, *v);
+        }
+        self.send(req.body(Body::empty()).unwrap()).await
+    }
+
+    /// Set up the admin account on an app made with [`Self::with_libraries`].
+    pub async fn setup_admin(&self) -> String {
+        let res = self
+            .post(
+                "/api/v1/auth/setup",
+                None,
+                json!({"username": ADMIN, "pin": ADMIN_PIN}),
+            )
+            .await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+        res.json["token"].as_str().unwrap().to_string()
     }
 
     pub async fn request(
