@@ -1,0 +1,102 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT s.id AS \"id!\", s.library_id AS \"library_id!\", s.name AS \"name!\",\n             s.reading_direction, s.created_at AS \"created_at!\",\n             COUNT(i.id) AS \"item_count!: i64\",\n             SUM(CASE WHEN p.completed = 1 THEN 0 ELSE 1 END) AS \"unread_count!: i64\",\n             MAX(i.added_at) AS \"last_item_added_at!: i64\",\n             (SELECT c.id || '.' || printf('%x%x', c.mtime, c.size_bytes) FROM items c\n              WHERE c.series_id = s.id AND c.missing_since IS NULL\n              ORDER BY c.sort_key LIMIT 1) AS \"cover_version?: String\"\n           FROM series s\n           JOIN libraries l ON l.id = s.library_id AND l.removed_at IS NULL\n           JOIN items i ON i.series_id = s.id AND i.missing_since IS NULL\n           LEFT JOIN progress p ON p.item_id = i.id AND p.user_id = ?1\n           WHERE s.missing_since IS NULL AND (?2 IS NULL OR s.library_id = ?2)\n           GROUP BY s.id\n           ORDER BY CASE ?3 WHEN 'added' THEN s.created_at END DESC,\n                    CASE ?3 WHEN 'updated' THEN MAX(i.added_at) END DESC,\n                    s.sort_name, s.id\n           LIMIT ?4 OFFSET ?5",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "series",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "library_id!",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "series",
+            "name": "library_id"
+          }
+        }
+      },
+      {
+        "name": "name!",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "series",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "reading_direction",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "series",
+            "name": "reading_direction"
+          }
+        }
+      },
+      {
+        "name": "created_at!",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "series",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "item_count!: i64",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "unread_count!: i64",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "last_item_added_at!: i64",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "cover_version?: String",
+        "ordinal": 8,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": [
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "040a238f43bffb98eba45e3c1b6b18a93cc4ba426d1bb215f4092d1c86c586db"
+}

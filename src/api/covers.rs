@@ -14,7 +14,7 @@ use super::ApiPath;
 use crate::auth::AuthUser;
 use crate::cache::thumbs::ThumbError;
 use crate::error::{AppError, AppResult};
-use crate::library::{self, ItemSource};
+use crate::library::{self, ItemSource, browse};
 use crate::state::AppState;
 
 #[derive(Deserialize)]
@@ -32,7 +32,8 @@ pub async fn item_cover(
     let item = library::item_source(&state.db, id)
         .await?
         .ok_or_else(|| AppError::not_found("no such item"))?;
-    cover_response(&state, &item, q.v.as_deref(), &headers).await
+    let current = item.version();
+    cover_response(&state, &item, q.v.as_deref(), &current, &headers).await
 }
 
 pub async fn series_cover(
@@ -48,17 +49,19 @@ pub async fn series_cover(
     let item = library::item_source(&state.db, item_id)
         .await?
         .ok_or_else(|| AppError::not_found("no such series"))?;
-    cover_response(&state, &item, q.v.as_deref(), &headers).await
+    let current = browse::series_cover_version(item.id, item.mtime, item.size);
+    cover_response(&state, &item, q.v.as_deref(), &current, &headers).await
 }
 
 async fn cover_response(
     state: &AppState,
     item: &ItemSource,
     requested_version: Option<&str>,
+    current_version: &str,
     headers: &HeaderMap,
 ) -> AppResult<Response> {
     let etag = format!("\"c{}-{}\"", item.id, item.version());
-    let cache_control = if requested_version == Some(item.version().as_str()) {
+    let cache_control = if requested_version == Some(current_version) {
         "private, max-age=31536000, immutable"
     } else {
         "private, no-cache"

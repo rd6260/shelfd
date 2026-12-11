@@ -1,0 +1,57 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT l.id, l.name, l.last_scan_at,\n             (SELECT COUNT(*) FROM series s\n              WHERE s.library_id = l.id AND s.missing_since IS NULL\n                AND EXISTS (SELECT 1 FROM items i\n                            WHERE i.series_id = s.id AND i.missing_since IS NULL)\n             ) AS \"series_count!: i64\"\n           FROM libraries l WHERE l.removed_at IS NULL ORDER BY l.name",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "libraries",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "name",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "libraries",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "last_scan_at",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "libraries",
+            "name": "last_scan_at"
+          }
+        }
+      },
+      {
+        "name": "series_count!: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "db7ce7a36ee207549b83fb9aae160630a01b62cd2d0ff8cfb962d9d9aa95fb82"
+}

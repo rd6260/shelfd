@@ -1,0 +1,98 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT s.id, s.library_id, l.name AS library_name, s.name, s.reading_direction,\n             sp.direction AS \"pref_direction?\", sp.reader_mode AS \"pref_reader_mode?\"\n           FROM series s\n           JOIN libraries l ON l.id = s.library_id AND l.removed_at IS NULL\n           LEFT JOIN series_prefs sp ON sp.series_id = s.id AND sp.user_id = ?\n           WHERE s.id = ? AND s.missing_since IS NULL",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "series",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "library_id",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "series",
+            "name": "library_id"
+          }
+        }
+      },
+      {
+        "name": "library_name",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "libraries",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "name",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "series",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "reading_direction",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "series",
+            "name": "reading_direction"
+          }
+        }
+      },
+      {
+        "name": "pref_direction?",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "series_prefs",
+            "name": "direction"
+          }
+        }
+      },
+      {
+        "name": "pref_reader_mode?",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "series_prefs",
+            "name": "reader_mode"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "383e92ba38608f7a20e1122d6ab11308df8a517f3b523f6ad569d7bbb9db633e"
+}

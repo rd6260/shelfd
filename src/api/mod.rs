@@ -3,6 +3,7 @@
 mod admin;
 mod auth;
 mod covers;
+mod library;
 
 use axum::extract::{FromRequest, FromRequestParts, Path, Request, State};
 use axum::http::request::Parts;
@@ -32,6 +33,10 @@ pub fn router(state: AppState) -> Router {
             "/admin/scan",
             get(admin::scan_status).post(admin::start_scan),
         )
+        .route("/libraries", get(library::libraries))
+        .route("/series", get(library::series_list))
+        .route("/series/{id}", get(library::series_detail))
+        .route("/items/{id}", get(library::item_detail))
         .route("/series/{id}/cover", get(covers::series_cover))
         .route("/items/{id}/cover", get(covers::item_cover));
     Router::new()
@@ -80,6 +85,20 @@ impl<T: DeserializeOwned + Send, S: Send + Sync> FromRequestParts<S> for ApiPath
         Path::<T>::from_request_parts(parts, state)
             .await
             .map(|Path(v)| ApiPath(v))
+            .map_err(|e| AppError::BadRequest(e.body_text()))
+    }
+}
+
+/// `Query` whose rejections use the API's JSON error format.
+pub struct ApiQuery<T>(pub T);
+
+impl<T: DeserializeOwned + Send, S: Send + Sync> FromRequestParts<S> for ApiQuery<T> {
+    type Rejection = AppError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, AppError> {
+        axum::extract::Query::<T>::from_request_parts(parts, state)
+            .await
+            .map(|axum::extract::Query(v)| ApiQuery(v))
             .map_err(|e| AppError::BadRequest(e.body_text()))
     }
 }

@@ -1,5 +1,6 @@
 //! Libraries (configured root folders) and, later, scanning.
 
+pub mod browse;
 pub mod naming;
 pub mod scanner;
 

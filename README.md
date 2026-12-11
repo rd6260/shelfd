@@ -87,6 +87,10 @@ Authenticated routes take `Authorization: Bearer <token>`.
 | `POST /admin/users` | admin | `{username, pin, is_admin?}` |
 | `DELETE /admin/users/{id}` | admin | not yourself |
 | `PUT /admin/users/{id}/pin` | admin | `{pin}` signs that user out everywhere |
+| `GET /libraries` | user | `[{id, name, series_count, last_scan_at}]` |
+| `GET /series` | user | `?library_id=&sort=name\|added\|updated&offset=&limit=` (limit 1-500, default 100); `{total, offset, limit, series: [...]}` with item/unread counts and cover URL |
+| `GET /series/{id}` | user | series, your reader prefs, and its items in reading order with your progress |
+| `GET /items/{id}` | user | item detail: pages (`width`/`height` once extracted), progress, authors, `prev_item_id`/`next_item_id` |
 | `GET /items/{id}/cover` | user | JPEG thumbnail (480 px wide); ETag, `?v=<version>` makes it cacheable for a year |
 | `GET /series/{id}/cover` | user | cover of the series' first item in reading order |
 | `POST /admin/scan` | admin | start a rescan in the background (202) |
