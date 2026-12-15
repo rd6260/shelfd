@@ -97,6 +97,7 @@ impl Format for ImageDir {
             meta,
             pages: listing.pages,
             skipped: listing.skipped,
+            sections: Vec::new(),
         })
     }
 

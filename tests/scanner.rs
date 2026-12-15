@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime};
 
 use axum::http::StatusCode;
 use common::TestApp;
-use common::fixtures::{comic_info, jpeg, png, write_zip};
+use common::fixtures::{comic_info, jpeg, png, write_epub, write_sample_epub, write_zip};
 use serde_json::json;
 use sqlx::Row;
 
@@ -64,7 +64,7 @@ fn build_library(root: &Path) {
     // Unsupported, corrupt and junk files.
     let other = root.join("Other");
     cbz(&other.join("Good.cbz"), 1);
-    fs::write(other.join("book.epub"), b"PK\x03\x04epub").unwrap();
+    fs::write(other.join("broken.epub"), b"PK\x03\x04 not a real epub").unwrap();
     fs::write(other.join("old.cbr"), b"Rar!\x1a\x07\x00").unwrap();
     fs::write(other.join("broken.cbz"), b"PK\x03\x04 not a real zip").unwrap();
     fs::write(other.join("notes.txt"), b"hello").unwrap();
@@ -125,11 +125,12 @@ async fn first_scan_finds_series_and_items() {
     assert_eq!(report.series_added, 5);
     assert_eq!(report.items_added, 11);
     assert_eq!(report.root_files_skipped, 1);
-    assert_eq!(report.unsupported.get("epub"), Some(&1));
+    assert_eq!(report.unsupported.get("epub"), None, "EPUB is supported");
     assert_eq!(report.unsupported.get("cbr"), Some(&1));
-    // broken.cbz and empty.cbz.
-    assert_eq!(report.error_count, 2, "{:?}", report.errors);
+    // broken.cbz, broken.epub and empty.cbz.
+    assert_eq!(report.error_count, 3, "{:?}", report.errors);
     assert!(report.errors.iter().any(|e| e.contains("broken.cbz")));
+    assert!(report.errors.iter().any(|e| e.contains("broken.epub")));
     assert!(
         report
             .errors
@@ -468,4 +469,64 @@ async fn scan_endpoints_are_admin_only_and_report_results() {
     assert_eq!(status["running"], false, "scan did not finish");
     assert_eq!(status["last_report"]["items_added"], 11);
     assert!(status["finished_at"].as_i64().unwrap() >= status["started_at"].as_i64().unwrap());
+}
+
+#[tokio::test]
+async fn epubs_are_reflowable_items_named_from_their_metadata() {
+    let lib = tempfile::tempdir().unwrap();
+    let root = lib.path().join("Novels");
+    let series = root.join("Test Series");
+    fs::create_dir_all(&series).unwrap();
+    write_sample_epub(&series.join("book.epub")); // series index 2 in its metadata
+    write_sample_epub(&series.join("Test Series - Vol 01.epub")); // the file name wins
+    write_epub(
+        &series.join("empty.epub"),
+        &[("OEBPS/content.opf", b"<package><spine/></package>")],
+    );
+    let app = TestApp::with_libraries(vec![("Novels", root.clone())]).await;
+    let report = app.scan().await;
+    assert_eq!(report.items_added, 2, "{:?}", report.errors);
+    assert_eq!(report.error_count, 1);
+    assert!(
+        report.errors[0].contains("empty.epub")
+            && report.errors[0].contains("no readable sections")
+    );
+
+    type Row = (
+        String,
+        String,
+        String,
+        String,
+        Option<f64>,
+        Option<i64>,
+        String,
+    );
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT rel_path, format, reading_mode, kind, volume, page_count, title
+         FROM items ORDER BY sort_key",
+    )
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap();
+    let mode = ("epub".to_string(), "reflowable".to_string());
+    assert_eq!(rows.len(), 2);
+    for (rel, format, reading_mode, kind, volume, pages, title) in &rows {
+        assert_eq!((format, reading_mode), (&mode.0, &mode.1), "{rel}");
+        assert_eq!(kind, "volume", "{rel}");
+        assert_eq!(*pages, None, "{rel}: reflowable items have no page count");
+        assert_eq!(title, "The Test Book", "{rel}");
+        let expected = if rel.ends_with("Vol 01.epub") {
+            1.0
+        } else {
+            2.0
+        };
+        assert_eq!(*volume, Some(expected), "{rel}");
+    }
+    assert!(rows[0].0.ends_with("Vol 01.epub"), "volume 1 reads first");
+
+    let pages: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM pages")
+        .fetch_one(&app.state.db)
+        .await
+        .unwrap();
+    assert_eq!(pages, 0);
 }

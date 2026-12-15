@@ -51,17 +51,17 @@ pub async fn page(
 
     let bytes = match read {
         Ok(bytes) => bytes,
-        Err(pages::PageError::Stale) => {
+        Err(pages::SourceError::Stale) => {
             // Heal on our own: the next scan records the new version.
             state.scans.start(state.db.clone(), state.registry.clone());
             return Err(AppError::Conflict(
                 "the file changed on disk; a rescan has been started, reload the item".into(),
             ));
         }
-        Err(pages::PageError::Format(FormatError::PageOutOfRange { .. })) => {
+        Err(pages::SourceError::Format(FormatError::PageOutOfRange { .. })) => {
             return Err(AppError::not_found("no such page"));
         }
-        Err(pages::PageError::Format(FormatError::Io(e)))
+        Err(pages::SourceError::Format(FormatError::Io(e)))
             if e.kind() == std::io::ErrorKind::NotFound =>
         {
             state.scans.start(state.db.clone(), state.registry.clone());

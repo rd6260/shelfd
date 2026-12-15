@@ -120,6 +120,7 @@ impl Format for Cbz {
             meta,
             pages: listing.pages.into_iter().map(|(p, _)| p).collect(),
             skipped: listing.skipped,
+            sections: Vec::new(),
         })
     }
 

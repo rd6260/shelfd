@@ -3,16 +3,18 @@
 //! A [`Format`] knows how to recognise one kind of source (a file or a
 //! directory), describe it ([`Inspection`]) and open it ([`Content`]). The
 //! library scanner, cache and API only talk to this interface, so adding a
-//! format (PDF, EPUB, ...) means adding one implementation to [`Registry`].
+//! format (PDF, ...) means adding one implementation to [`Registry`].
 //!
-//! Content comes in reading modes. Phase 1 has only paged-image content
-//! ([`PagedSource`]); EPUB will add a reflowable mode (table of contents plus
-//! resources served for the client to render) as a second [`Content`] variant.
+//! Content comes in reading modes: paged images ([`PagedSource`]: CBZ, image
+//! folders) and reflowable books ([`ReflowSource`]: EPUB), whose sections are
+//! served as simple blocks for the client to lay out.
 
 pub mod cbz;
 pub mod comicinfo;
+pub mod epub;
 pub mod image_dir;
 pub mod natsort;
+pub mod reflow;
 pub mod sniff;
 
 use std::fmt;
@@ -21,6 +23,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+pub use reflow::ReflowSource;
 pub use sniff::ImageKind;
 
 /// Upper bound on a single page, against zip bombs and absurd files.
@@ -31,7 +34,7 @@ pub const MAX_PAGE_BYTES: u64 = 128 * 1024 * 1024;
 pub enum ReadingMode {
     /// A sequence of page images (manga, comics).
     Paged,
-    /// Text the client lays out itself (EPUB, later).
+    /// Text the client lays out itself (EPUB).
     Reflowable,
 }
 
@@ -110,6 +113,15 @@ pub struct Inspection {
     pub pages: Vec<PageEntry>,
     /// Image entries left out because the app cannot display them.
     pub skipped: Vec<String>,
+    /// Sections in reading order (empty for paged formats).
+    pub sections: Vec<reflow::SectionEntry>,
+}
+
+impl Inspection {
+    /// Whether there is anything to read.
+    pub fn is_empty(&self) -> bool {
+        self.pages.is_empty() && self.sections.is_empty()
+    }
 }
 
 /// What [`Format::detect`] gets to look at.
@@ -129,7 +141,7 @@ pub enum Probe<'a> {
 /// Opened content, by reading mode.
 pub enum Content {
     Paged(Box<dyn PagedSource>),
-    // Reflowable(Box<dyn ReflowSource>) arrives with EPUB.
+    Reflowable(Box<dyn ReflowSource>),
 }
 
 /// Random access to the pages of a paged item.
@@ -172,6 +184,8 @@ pub trait Format: Send + Sync {
                 let kind = ImageKind::sniff(&bytes).unwrap_or(src.pages()[index].kind);
                 Ok(Some((bytes, kind)))
             }
+            // Formats with a cover image of their own override this.
+            Content::Reflowable(_) => Ok(None),
         }
     }
 }
@@ -185,6 +199,14 @@ pub enum FormatError {
         index: usize,
         count: usize,
     },
+    SectionOutOfRange {
+        index: usize,
+        count: usize,
+    },
+    /// A file the source refers to is not in it.
+    MissingEntry(String),
+    /// Readable in principle, but not by shelfd (DRM, ...).
+    Unsupported(String),
     TooLarge {
         name: String,
         size: u64,
@@ -199,6 +221,11 @@ impl fmt::Display for FormatError {
             Self::PageOutOfRange { index, count } => {
                 write!(f, "page {index} out of range (0..{count})")
             }
+            Self::SectionOutOfRange { index, count } => {
+                write!(f, "section {index} out of range (0..{count})")
+            }
+            Self::MissingEntry(name) => write!(f, "{name} is not in the archive"),
+            Self::Unsupported(m) => write!(f, "unsupported: {m}"),
             Self::TooLarge { name, size } => {
                 write!(
                     f,
@@ -224,7 +251,11 @@ pub struct Registry {
 
 impl Default for Registry {
     fn default() -> Self {
-        Self::new(vec![Box::new(cbz::Cbz), Box::new(image_dir::ImageDir)])
+        Self::new(vec![
+            Box::new(cbz::Cbz),
+            Box::new(epub::Epub),
+            Box::new(image_dir::ImageDir),
+        ])
     }
 }
 

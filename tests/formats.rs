@@ -3,9 +3,11 @@ mod common;
 use std::fs;
 use std::path::Path;
 
-use common::fixtures::{comic_info, jpeg, png, write_zip};
+use common::fixtures::{comic_info, jpeg, png, write_epub, write_sample_epub, write_zip, xhtml};
 use shelfd::formats::cbz::Cbz;
+use shelfd::formats::epub::Epub;
 use shelfd::formats::image_dir::ImageDir;
+use shelfd::formats::reflow::{BlockKind, Link, ReflowSource};
 use shelfd::formats::{
     Content, Direction, Format, FormatError, ImageKind, PagedSource, ReadingMode, Registry,
 };
@@ -17,6 +19,14 @@ fn names(pages: &[shelfd::formats::PageEntry]) -> Vec<&str> {
 fn paged(format: &dyn Format, path: &Path) -> Box<dyn PagedSource> {
     match format.open(path).unwrap() {
         Content::Paged(src) => src,
+        Content::Reflowable(_) => panic!("not paged"),
+    }
+}
+
+fn reflowable(format: &dyn Format, path: &Path) -> Box<dyn ReflowSource> {
+    match format.open(path).unwrap() {
+        Content::Reflowable(src) => src,
+        Content::Paged(_) => panic!("not reflowable"),
     }
 }
 
@@ -276,4 +286,231 @@ fn sniffed_kind_wins_over_extension_for_cover() {
     fs::write(ch.join("1.jpg"), png(2, 2, 1)).unwrap(); // a PNG named .jpg
     let fmt: &dyn Format = &ImageDir;
     assert_eq!(fmt.cover(&ch).unwrap().unwrap().1, ImageKind::Png);
+}
+
+// ---------- EPUB ----------
+
+#[test]
+fn epub_detection() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let reg = Registry::default();
+    write_sample_epub(&d.join("book.EPUB"));
+    fs::write(d.join("fake.epub"), b"not a zip at all").unwrap();
+
+    let epub = reg.detect_file(&d.join("book.EPUB")).unwrap().unwrap();
+    assert_eq!(epub.id(), "epub");
+    assert_eq!(epub.reading_mode(), ReadingMode::Reflowable);
+    assert!(reg.detect_file(&d.join("fake.epub")).unwrap().is_none());
+}
+
+#[test]
+fn epub_inspection_reads_metadata_and_reading_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("book.epub");
+    write_sample_epub(&path);
+    let ins = Epub.inspect(&path).unwrap();
+    assert_eq!(ins.meta.title.as_deref(), Some("The Test Book"));
+    assert_eq!(ins.meta.authors, ["Ann Author"]);
+    assert_eq!(ins.meta.series.as_deref(), Some("Test Series"));
+    assert_eq!(ins.meta.volume, Some(2.0));
+    assert_eq!(ins.meta.summary.as_deref(), Some("A book & its tests."));
+    assert!(ins.pages.is_empty());
+    let sections: Vec<(&str, bool)> = ins
+        .sections
+        .iter()
+        .map(|s| (s.name.as_str(), s.linear))
+        .collect();
+    assert_eq!(
+        sections,
+        [
+            ("OEBPS/Text/cover.xhtml", true),
+            ("OEBPS/Text/ch1.xhtml", true),
+            ("OEBPS/Text/ch2.xhtml", true),
+            ("OEBPS/Text/notes.xhtml", false),
+        ]
+    );
+    assert!(ins.sections.iter().all(|s| s.size > 0));
+}
+
+#[test]
+fn epub_book_toc_sections_and_resources() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("book.epub");
+    let sample = write_sample_epub(&path);
+    let mut src = reflowable(&Epub, &path);
+
+    let book = src.book().clone();
+    let titles: Vec<Option<&str>> = book.sections.iter().map(|s| s.title.as_deref()).collect();
+    assert_eq!(
+        titles,
+        [None, Some("Chapter One"), Some("Chapter Two"), None]
+    );
+    assert_eq!(book.toc.len(), 2);
+    assert_eq!(
+        (book.toc[0].section, book.toc[0].anchor.as_deref()),
+        (Some(1), None)
+    );
+    assert_eq!(
+        (book.toc[1].section, book.toc[1].anchor.as_deref()),
+        (Some(2), Some("start"))
+    );
+    assert_eq!(book.toc[1].children[0].title, "Part B");
+    assert_eq!(book.toc[1].children[0].anchor.as_deref(), Some("b"));
+
+    let ch1 = src.section(1).unwrap();
+    assert_eq!(ch1[0].kind, BlockKind::Heading { level: 1 });
+    assert_eq!(ch1[1].text(), "It was a dark night.1");
+    let note = ch1[1].spans.last().unwrap();
+    assert_eq!(
+        note.link,
+        Some(Link::Internal {
+            section: 3,
+            anchor: Some("n1".into())
+        })
+    );
+    let BlockKind::Image {
+        path: image, alt, ..
+    } = &ch1[2].kind
+    else {
+        panic!("not an image: {:?}", ch1[2]);
+    };
+    assert_eq!(
+        (image.as_str(), alt.as_deref()),
+        ("OEBPS/Images/fig 1.jpg", Some("A figure"))
+    );
+    assert_eq!(src.resource(image).unwrap(), sample.figure);
+    assert_eq!(src.resource_head(image, 4).unwrap(), sample.figure[..4]);
+    // Links with the wrong case still find their file.
+    assert_eq!(
+        src.resource("oebps/images/FIG 1.JPG").unwrap(),
+        sample.figure
+    );
+
+    assert!(matches!(
+        src.resource("OEBPS/nope.png"),
+        Err(FormatError::MissingEntry(_))
+    ));
+    assert!(matches!(
+        src.section(4),
+        Err(FormatError::SectionOutOfRange { index: 4, count: 4 })
+    ));
+}
+
+#[test]
+fn epub_cover_declared_or_first_image() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("book.epub");
+    let sample = write_sample_epub(&path);
+    let epub: &dyn Format = &Epub;
+    assert_eq!(
+        epub.cover(&path).unwrap(),
+        Some((sample.cover, ImageKind::Png))
+    );
+
+    // No cover metadata: the first image of the first section.
+    let pic = jpeg(10, 10, 1);
+    let opf = br#"<package><metadata/><manifest>
+        <item id="a" href="a.xhtml" media-type="application/xhtml+xml"/>
+        <item id="p" href="p.jpg" media-type="image/jpeg"/>
+      </manifest><spine><itemref idref="a"/></spine></package>"#;
+    let a = xhtml(r#"<p>Hi</p><img src="p.jpg"/>"#);
+    write_epub(
+        &path,
+        &[
+            ("OEBPS/content.opf", opf),
+            ("OEBPS/a.xhtml", &a),
+            ("OEBPS/p.jpg", &pic),
+        ],
+    );
+    assert_eq!(epub.cover(&path).unwrap(), Some((pic, ImageKind::Jpeg)));
+
+    // No image at all.
+    let a = xhtml("<p>Only text</p>");
+    write_epub(&path, &[("OEBPS/content.opf", opf), ("OEBPS/a.xhtml", &a)]);
+    assert_eq!(epub.cover(&path).unwrap(), None);
+}
+
+#[test]
+fn epub2_with_ncx_and_rtl() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("book.epub");
+    let opf = br#"<package version="2.0"><metadata><dc:title>Old</dc:title></metadata>
+      <manifest>
+        <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
+        <item id="c" href="c.html" media-type="text/html"/>
+      </manifest>
+      <spine toc="ncx" page-progression-direction="rtl"><itemref idref="c"/></spine></package>"#;
+    let ncx = br#"<ncx><navMap><navPoint><navLabel><text>Only</text></navLabel>
+      <content src="c.html#x"/></navPoint></navMap></ncx>"#;
+    let c = xhtml(r#"<p id="x">Caf&eacute;&nbsp;time</p>"#);
+    write_epub(
+        &path,
+        &[
+            ("OEBPS/content.opf", opf),
+            ("OEBPS/toc.ncx", ncx),
+            ("OEBPS/c.html", &c),
+        ],
+    );
+    let epub: &dyn Format = &Epub;
+    assert_eq!(
+        epub.inspect(&path).unwrap().meta.direction,
+        Some(Direction::Rtl)
+    );
+    let mut src = reflowable(epub, &path);
+    assert_eq!(src.book().toc[0].title, "Only");
+    assert_eq!(src.book().toc[0].anchor.as_deref(), Some("x"));
+    assert_eq!(src.book().sections[0].title.as_deref(), Some("Only"));
+    assert_eq!(src.section(0).unwrap()[0].text(), "Café\u{a0}time");
+}
+
+#[test]
+fn broken_and_protected_epubs_are_errors() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("book.epub");
+    let epub: &dyn Format = &Epub;
+
+    write_zip(&path, &[("mimetype", b"application/epub+zip")]);
+    assert!(matches!(epub.inspect(&path), Err(FormatError::Corrupt(m)) if m.contains("container")));
+
+    write_epub(&path, &[]);
+    assert!(
+        matches!(epub.inspect(&path), Err(FormatError::Corrupt(m)) if m.contains("content.opf"))
+    );
+
+    // A package with nothing in its spine inspects fine but has no sections.
+    write_epub(
+        &path,
+        &[("OEBPS/content.opf", b"<package><spine/></package>")],
+    );
+    assert!(epub.inspect(&path).unwrap().is_empty());
+
+    let opf =
+        br#"<package><manifest><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/>
+      </manifest><spine><itemref idref="a"/></spine></package>"#;
+    let enc = br#"<encryption><EncryptedData><CipherData>
+      <CipherReference URI="OEBPS/a.xhtml"/></CipherData></EncryptedData></encryption>"#;
+    write_epub(
+        &path,
+        &[
+            ("OEBPS/content.opf", opf),
+            ("OEBPS/a.xhtml", b"\x00\x01"),
+            ("META-INF/encryption.xml", enc),
+        ],
+    );
+    assert!(matches!(epub.inspect(&path), Err(FormatError::Unsupported(m)) if m.contains("DRM")));
+
+    // Obfuscated fonts are fine.
+    let enc = br#"<encryption><EncryptedData><CipherData>
+      <CipherReference URI="OEBPS/font.otf"/></CipherData></EncryptedData></encryption>"#;
+    let a = xhtml("<p>ok</p>");
+    write_epub(
+        &path,
+        &[
+            ("OEBPS/content.opf", opf),
+            ("OEBPS/a.xhtml", &a),
+            ("META-INF/encryption.xml", enc),
+        ],
+    );
+    assert_eq!(epub.inspect(&path).unwrap().sections.len(), 1);
 }

@@ -1,6 +1,7 @@
 //! Serving pages straight from the source (no extraction): an archive's index
 //! is read once and kept open in a small pool, after which each page is one
-//! seek + read. Page sizes are read from image headers on first use.
+//! seek + read. Page sizes are read from image headers on first use. The pool
+//! holds reflowable sources too (see [`super::reflow`]).
 
 use std::io::Cursor;
 use std::sync::{Arc, Mutex};
@@ -8,35 +9,38 @@ use std::sync::{Arc, Mutex};
 use image::ImageReader;
 
 use super::{ItemSource, mtime_ms};
-use crate::formats::{Content, FormatError, PagedSource, Registry};
+use crate::formats::{Content, FormatError, Registry};
 
 /// Open sources kept around (each holds a file descriptor).
 pub const POOL_SIZE: usize = 16;
 /// Bytes read from the start of a page to find its dimensions; JPEGs with
 /// large EXIF/ICC blocks fall back to a full read.
-const HEAD_BYTES: usize = 64 * 1024;
+pub const HEAD_BYTES: usize = 64 * 1024;
 
-pub type SharedSource = Arc<Mutex<Box<dyn PagedSource>>>;
+pub type SharedSource = Arc<Mutex<Content>>;
 
 #[derive(Debug)]
-pub enum PageError {
+pub enum SourceError {
     Format(FormatError),
     /// The file on disk is not the version that was scanned.
     Stale,
     UnknownFormat(String),
+    /// Pages of a reflowable item, or sections of a paged one.
+    WrongMode,
 }
 
-impl std::fmt::Display for PageError {
+impl std::fmt::Display for SourceError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Format(e) => write!(f, "{e}"),
             Self::Stale => write!(f, "file changed on disk since the last scan"),
             Self::UnknownFormat(id) => write!(f, "unknown format {id}"),
+            Self::WrongMode => write!(f, "not available in this item's reading mode"),
         }
     }
 }
 
-impl From<FormatError> for PageError {
+impl From<FormatError> for SourceError {
     fn from(e: FormatError) -> Self {
         Self::Format(e)
     }
@@ -51,7 +55,7 @@ pub struct SourcePool {
 impl SourcePool {
     /// The open source for this version of the item. Blocking: call from
     /// the blocking pool.
-    pub fn get(&self, registry: &Registry, item: &ItemSource) -> Result<SharedSource, PageError> {
+    pub fn get(&self, registry: &Registry, item: &ItemSource) -> Result<SharedSource, SourceError> {
         check_fresh(item)?;
         let key = (item.id, item.version());
         {
@@ -66,9 +70,8 @@ impl SourcePool {
         // Open outside the lock: reading an archive index can take a while.
         let format = registry
             .by_id(&item.format)
-            .ok_or_else(|| PageError::UnknownFormat(item.format.clone()))?;
-        let Content::Paged(src) = format.open(&item.path)?;
-        let src: SharedSource = Arc::new(Mutex::new(src));
+            .ok_or_else(|| SourceError::UnknownFormat(item.format.clone()))?;
+        let src: SharedSource = Arc::new(Mutex::new(format.open(&item.path)?));
 
         let mut open = self.open.lock().unwrap();
         if let Some((_, existing)) = open.iter().find(|(k, _)| *k == key) {
@@ -100,10 +103,10 @@ impl SourcePool {
 /// Archives are checked against the scanned size and mtime: reading a
 /// rewritten archive through an old index would return garbage. (Image
 /// folders read each page file fresh, and pages are matched by name.)
-fn check_fresh(item: &ItemSource) -> Result<(), PageError> {
-    let meta = std::fs::metadata(&item.path).map_err(|e| PageError::Format(e.into()))?;
+fn check_fresh(item: &ItemSource) -> Result<(), SourceError> {
+    let meta = std::fs::metadata(&item.path).map_err(|e| SourceError::Format(e.into()))?;
     if meta.is_file() && (meta.len() as i64 != item.size || mtime_ms(&meta) != item.mtime) {
-        return Err(PageError::Stale);
+        return Err(SourceError::Stale);
     }
     Ok(())
 }
@@ -115,15 +118,18 @@ pub fn read_page(
     item: &ItemSource,
     index: usize,
     expected_name: &str,
-) -> Result<Vec<u8>, PageError> {
-    let src = pool.get(registry, item)?;
-    let mut src = src.lock().unwrap();
+) -> Result<Vec<u8>, SourceError> {
+    let shared = pool.get(registry, item)?;
+    let mut guard = shared.lock().unwrap();
+    let Content::Paged(src) = &mut *guard else {
+        return Err(SourceError::WrongMode);
+    };
     match src.pages().get(index) {
         Some(p) if p.name == expected_name => Ok(src.read_page(index)?),
         Some(_) => {
-            drop(src);
+            drop(guard);
             pool.evict(item.id);
-            Err(PageError::Stale)
+            Err(SourceError::Stale)
         }
         None => Err(FormatError::PageOutOfRange {
             index,
@@ -138,9 +144,12 @@ pub fn read_dimensions(
     pool: &SourcePool,
     registry: &Registry,
     item: &ItemSource,
-) -> Result<Vec<(usize, u32, u32)>, PageError> {
-    let src = pool.get(registry, item)?;
-    let mut src = src.lock().unwrap();
+) -> Result<Vec<(usize, u32, u32)>, SourceError> {
+    let shared = pool.get(registry, item)?;
+    let mut guard = shared.lock().unwrap();
+    let Content::Paged(src) = &mut *guard else {
+        return Err(SourceError::WrongMode);
+    };
     let mut out = Vec::with_capacity(src.pages().len());
     for index in 0..src.pages().len() {
         let dims = src

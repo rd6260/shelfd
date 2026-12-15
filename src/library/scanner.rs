@@ -4,7 +4,8 @@
 //!    direct child folder of a root is a series; inside it, at any depth, a
 //!    supported file is an item, and a folder holding only images is an item.
 //! 2. Compare with the database by path + size + mtime, one transaction per
-//!    series. Only new or changed items are inspected (zip index, ComicInfo).
+//!    series. Only new or changed items are inspected (zip index, ComicInfo,
+//!    EPUB package document).
 //! 3. Items and series no longer on disk are marked missing, never deleted,
 //!    so reading progress survives an unmounted drive or a moved folder.
 
@@ -20,12 +21,10 @@ use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 use super::{Library, mtime_ms, naming};
 use crate::db::{Db, now_ms};
 use crate::formats::sniff::is_junk;
-use crate::formats::{FormatError, ImageKind, Inspection, Registry, natsort};
+use crate::formats::{FormatError, ImageKind, Inspection, ReadingMode, Registry, natsort};
 
 /// Book formats we recognise but cannot read yet: counted in the report.
-const UNSUPPORTED_EXTS: &[&str] = &[
-    "cbr", "rar", "cb7", "7z", "cbt", "epub", "pdf", "mobi", "azw3",
-];
+const UNSUPPORTED_EXTS: &[&str] = &["cbr", "rar", "cb7", "7z", "cbt", "pdf", "mobi", "azw3"];
 const MAX_REPORTED_ERRORS: usize = 100;
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -476,9 +475,16 @@ async fn sync_series(
 
     let mut direction = None;
     for (item, result) in inspected {
+        let mode = registry
+            .by_id(item.format)
+            .map_or(ReadingMode::Paged, |f| f.reading_mode());
         let ins = match result {
-            Ok(ins) if ins.pages.is_empty() => {
-                report.error(format!("{}: no readable pages", item.rel_path));
+            Ok(ins) if ins.is_empty() => {
+                let what = match mode {
+                    ReadingMode::Paged => "pages",
+                    ReadingMode::Reflowable => "sections",
+                };
+                report.error(format!("{}: no readable {what}", item.rel_path));
                 continue;
             }
             Ok(ins) => ins,
@@ -502,12 +508,9 @@ async fn sync_series(
             .and_then(|r| r.strip_prefix('/'))
             .unwrap_or(&item.rel_path);
         let name = naming::resolve(folder, in_series, item.is_file, &ins.meta);
-        let mode = registry
-            .by_id(item.format)
-            .map(|f| f.reading_mode().as_str())
-            .unwrap_or("paged");
         let kind = name.kind.as_str();
-        let page_count = ins.pages.len() as i64;
+        let page_count = (mode == ReadingMode::Paged).then_some(ins.pages.len() as i64);
+        let mode = mode.as_str();
         let meta_json = (!ins.meta.is_empty())
             .then(|| serde_json::to_string(&ins.meta).ok())
             .flatten();
