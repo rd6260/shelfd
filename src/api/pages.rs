@@ -11,7 +11,8 @@ use super::{ApiPath, ApiQuery};
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::formats::{FormatError, ImageKind};
-use crate::library::{self, pages};
+use crate::library::pages::SourceError;
+use crate::library::{self, ItemSource, pages};
 use crate::state::AppState;
 
 #[derive(Deserialize)]
@@ -49,31 +50,7 @@ pub async fn page(
     .await
     .map_err(AppError::internal)?;
 
-    let bytes = match read {
-        Ok(bytes) => bytes,
-        Err(pages::SourceError::Stale) => {
-            // Heal on our own: the next scan records the new version.
-            state.scans.start(state.db.clone(), state.registry.clone());
-            return Err(AppError::Conflict(
-                "the file changed on disk; a rescan has been started, reload the item".into(),
-            ));
-        }
-        Err(pages::SourceError::Format(FormatError::PageOutOfRange { .. })) => {
-            return Err(AppError::not_found("no such page"));
-        }
-        Err(pages::SourceError::Format(FormatError::Io(e)))
-            if e.kind() == std::io::ErrorKind::NotFound =>
-        {
-            state.scans.start(state.db.clone(), state.registry.clone());
-            return Err(AppError::not_found(
-                "the file is missing; a rescan has been started",
-            ));
-        }
-        Err(e) => {
-            tracing::warn!("item {id} page {index} ({}): {e}", item.path.display());
-            return Err(AppError::Internal(format!("reading page: {e}")));
-        }
-    };
+    let bytes = read.map_err(|e| source_error(&state, &item, &format!("page {index}"), e))?;
 
     let content_type = match ImageKind::sniff(&bytes) {
         Some(kind) => HeaderValue::from_static(kind.mime()),
@@ -83,4 +60,37 @@ pub async fn page(
     res.headers_mut().insert(header::CONTENT_TYPE, content_type);
     set_cache_headers(&mut res, &etag, versioned);
     Ok(res)
+}
+
+/// The API error for a failure reading `what` (e.g. "page 3") from an item.
+/// A file that changed or vanished since the last scan starts a rescan, so
+/// the library heals itself.
+pub(super) fn source_error(
+    state: &AppState,
+    item: &ItemSource,
+    what: &str,
+    e: SourceError,
+) -> AppError {
+    match e {
+        SourceError::Stale => {
+            state.scans.start(state.db.clone(), state.registry.clone());
+            AppError::Conflict(
+                "the file changed on disk; a rescan has been started, reload the item".into(),
+            )
+        }
+        SourceError::Format(
+            FormatError::PageOutOfRange { .. }
+            | FormatError::SectionOutOfRange { .. }
+            | FormatError::MissingEntry(_),
+        )
+        | SourceError::WrongMode => AppError::not_found(format!("no such {what}")),
+        SourceError::Format(FormatError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {
+            state.scans.start(state.db.clone(), state.registry.clone());
+            AppError::not_found("the file is missing; a rescan has been started")
+        }
+        e => {
+            tracing::warn!("item {} {what} ({}): {e}", item.id, item.path.display());
+            AppError::Internal(format!("reading {what}: {e}"))
+        }
+    }
 }

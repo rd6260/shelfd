@@ -6,6 +6,7 @@ use serde::Serialize;
 
 use crate::db::Db;
 use crate::formats::ItemMeta;
+use crate::formats::reflow::{BLOCKS_VERSION, Book, SectionEntry, TocEntry};
 
 #[derive(Debug, Serialize)]
 pub struct LibraryDto {
@@ -133,6 +134,16 @@ struct PageRow {
     height: Option<i64>,
 }
 
+/// A section of a reflowable item, in reading order.
+#[derive(Debug, Serialize)]
+pub struct SectionInfo {
+    pub index: usize,
+    #[serde(flatten)]
+    pub entry: SectionEntry,
+    /// Versioned, so it can be cached for a year.
+    pub url: String,
+}
+
 #[derive(Debug, Serialize)]
 pub struct SeriesRef {
     pub id: i64,
@@ -149,13 +160,67 @@ pub struct ItemDetail {
     pub authors: Vec<String>,
     pub summary: Option<String>,
     pub pages: Vec<PageDto>,
+    /// Reflowable items: the reading order (empty for paged items).
+    pub sections: Vec<SectionInfo>,
+    /// Reflowable items: the table of contents.
+    pub toc: Vec<TocEntry>,
+    /// Reflowable items: the version of the block format sections are served in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blocks_version: Option<u32>,
     pub prev_item_id: Option<i64>,
     pub next_item_id: Option<i64>,
+}
+
+impl ItemDetail {
+    /// Fill in a reflowable item's structure, read from the file.
+    pub fn set_book(&mut self, book: Book, item_version: &str) {
+        let v = section_version(item_version);
+        let id = self.item.id;
+        self.sections = book
+            .sections
+            .into_iter()
+            .enumerate()
+            .map(|(index, entry)| SectionInfo {
+                url: format!("/api/v1/items/{id}/sections/{index}?v={v}"),
+                index,
+                entry,
+            })
+            .collect();
+        self.toc = book.toc;
+        self.blocks_version = Some(BLOCKS_VERSION);
+    }
 }
 
 /// Same format as [`super::ItemSource::version`].
 fn version(mtime: i64, size: i64) -> String {
     format!("{mtime:x}{size:x}")
+}
+
+/// The `?v=` of section URLs: the file version plus the block format
+/// version, so either changing gives new URLs.
+pub fn section_version(item_version: &str) -> String {
+    format!("{item_version}.{BLOCKS_VERSION}")
+}
+
+/// URL of a file inside a reflowable item, by its archive path.
+pub fn resource_url(item_id: i64, item_version: &str, path: &str) -> String {
+    format!(
+        "/api/v1/items/{item_id}/resources/{}?v={item_version}",
+        encode_path(path)
+    )
+}
+
+/// Percent-encode a `/`-separated path for use in a URL path.
+fn encode_path(path: &str) -> String {
+    let mut out = String::with_capacity(path.len());
+    for b in path.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'.' | b'_' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
 }
 
 pub fn item_cover_url(id: i64, mtime: i64, size: i64) -> String {
@@ -435,8 +500,28 @@ pub async fn item_detail(db: &Db, user_id: i64, item_id: i64) -> sqlx::Result<Op
         authors: meta.authors,
         summary: meta.summary,
         pages,
+        sections: Vec::new(),
+        toc: Vec::new(),
+        blocks_version: None,
         prev_item_id: pos.checked_sub(1).map(|p| rows[p].id),
         next_item_id: rows.get(pos + 1).map(|r| r.id),
         series,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resource_urls_are_encoded() {
+        assert_eq!(
+            resource_url(7, "ab", "OEBPS/Images/fig 1#?.jpg"),
+            "/api/v1/items/7/resources/OEBPS/Images/fig%201%23%3F.jpg?v=ab"
+        );
+        assert_eq!(
+            resource_url(7, "ab", "画像/é.png"),
+            "/api/v1/items/7/resources/%E7%94%BB%E5%83%8F/%C3%A9.png?v=ab"
+        );
+    }
 }

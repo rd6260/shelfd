@@ -1,8 +1,9 @@
-//! Libraries (configured root folders) and, later, scanning.
+//! Libraries (configured root folders), scanning, browsing and serving content.
 
 pub mod browse;
 pub mod naming;
 pub mod pages;
+pub mod reflow;
 pub mod scanner;
 
 use serde::Serialize;

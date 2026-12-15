@@ -7,6 +7,7 @@ mod covers;
 mod library;
 mod pages;
 mod progress;
+mod reflow;
 
 use axum::extract::{FromRequest, FromRequestParts, Path, Request, State};
 use axum::http::request::Parts;
@@ -41,6 +42,8 @@ pub fn router(state: AppState) -> Router {
         .route("/series/{id}", get(library::series_detail))
         .route("/items/{id}", get(library::item_detail))
         .route("/items/{id}/pages/{n}", get(pages::page))
+        .route("/items/{id}/sections/{n}", get(reflow::section))
+        .route("/items/{id}/resources/{*path}", get(reflow::resource))
         .route(
             "/items/{id}/progress",
             get(progress::get_progress)

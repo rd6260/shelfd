@@ -1,6 +1,6 @@
 # shelfd
 
-Self-hosted reading server for a personal manga/comic (and later ebook) library.
+Self-hosted reading server for a personal manga, comic and ebook library.
 Companion app: **Shelf** (separate repo).
 
 ## Build
@@ -88,7 +88,8 @@ Manga/                         <- a [[library]] path
 ```
 
 Items can sit at any depth inside a series folder. Files directly in a library root are
-skipped. Volume, chapter (also ranges like `Ch 001-007`) and specials are read from file
+skipped. Books work the same way: e.g. `Novels/Mistborn/Mistborn 1.epub`, one folder per
+series (or per author). Volume, chapter (also ranges like `Ch 001-007`) and specials are read from file
 and folder names (`Vol 01`, `v01`, `Ch 001`, `c001`, `#12`, `Special`, `Extra`, ...), then
 from `ComicInfo.xml`. Items are ordered by volume, then chapter; chapters without a volume
 come after the volumes, then specials, then anything unnumbered.
@@ -105,7 +106,40 @@ and restored if they come back.
   writers and reading direction (`<Manga>YesAndRightToLeft</Manga>` means RTL).
 - Page images: JPEG, PNG, WebP, GIF, BMP. AVIF and JPEG XL pages are skipped (the app cannot
   display them). Hidden files, `__MACOSX/` and non-image entries are ignored.
-- Not yet: CBR/RAR, EPUB, PDF.
+- **EPUB** (2 and 3): reflowable. Title, authors, description, series and series index
+  (Calibre's `calibre:series`/`series_index`, or EPUB 3 `belongs-to-collection`; the index
+  counts as the volume) and `page-progression-direction` come from the OPF; the file name
+  still wins for numbering. The table of contents comes from the nav document, else the NCX.
+  The cover is the declared cover image, else the first image of the first section.
+  DRM-protected books are reported as errors; obfuscated fonts are fine.
+- Not yet: CBR/RAR, PDF, MOBI/AZW3.
+
+### How EPUBs are served
+
+The app does not get HTML: each section (spine document) is converted to a flat list of
+simple blocks that the app lays out with its own fonts and theme. Structure and emphasis are
+kept, the book's stylesheets are not (only inline `style` bold/italic/underline/strike,
+alignment and `display:none` are read).
+
+```json
+{"index": 1, "blocks_version": 1, "blocks": [
+  {"type": "heading", "level": 1, "spans": [{"text": "Chapter One"}], "ids": ["ch1"]},
+  {"type": "paragraph", "spans": [
+    {"text": "It was a "}, {"text": "dark", "italic": true}, {"text": " night."},
+    {"text": "1", "sup": true, "link": {"section": 3, "anchor": "n1"}}]},
+  {"type": "image", "url": "/api/v1/items/7/resources/OEBPS/Images/fig.jpg?v=...",
+   "width": 40, "height": 30, "alt": "A figure"}
+]}
+```
+
+- `type`: `paragraph`, `heading` (`level` 1-6), `list_item` (`marker` like `•` or `3.`),
+  `preformatted` (whitespace significant), `image`, `rule`.
+- Optional on any block: `quote` (blockquote depth), `indent` (list depth), `align`
+  (`center`/`right`), `ids` (element ids at or inside the block, for links and the TOC).
+- Spans: `text` (`\n` is a line break) with optional `bold`, `italic`, `underline`, `strike`,
+  `code`, `sup`, `sub`, and `link`: `{section, anchor?}` inside the book or `{url}` outside.
+- Ruby annotations (`<rt>`), scripts, SVG text and remote images are dropped; SVG/AVIF/JXL
+  images are left out. Images are served only if they are an image type the app can show.
 
 ## API
 
@@ -126,8 +160,10 @@ Authenticated routes take `Authorization: Bearer <token>`.
 | `GET /libraries` | user | `[{id, name, series_count, last_scan_at}]` |
 | `GET /series` | user | `?library_id=&sort=name\|added\|updated&offset=&limit=` (limit 1-500, default 100); `{total, offset, limit, series: [...]}` with item/unread counts and cover URL |
 | `GET /series/{id}` | user | series, your reader prefs, and its items in reading order with your progress |
-| `GET /items/{id}` | user | item detail: pages with `width`/`height` (read once, on first open) and `url`, progress, authors, `prev_item_id`/`next_item_id` |
+| `GET /items/{id}` | user | item detail: pages with `width`/`height` (read once, on first open) and `url`, progress, authors, `prev_item_id`/`next_item_id`. Reflowable items (`reading_mode: "reflowable"`, `page_count: null`) list `sections` (`{index, title?, linear, size_bytes, url}`), a nested `toc` (`{title, section?, anchor?, children?}`) and `blocks_version` instead of pages |
 | `GET /items/{id}/pages/{n}` | user | page image, read straight from the archive; use the `url` listed in item detail (versioned, cacheable for a year). 409 if the file changed since the last scan (a rescan is started) |
+| `GET /items/{id}/sections/{n}` | user | reflowable items: section `n` as blocks (see above); use the `url` in item detail (versioned, also by `blocks_version`). 409 as for pages |
+| `GET /items/{id}/resources/{path}` | user | an image inside a book, by archive path; image blocks list the URL (versioned) |
 | `GET /items/{id}/cover` | user | JPEG thumbnail (480 px wide); ETag, `?v=<version>` makes it cacheable for a year |
 | `GET /series/{id}/cover` | user | cover of the series' first item in reading order |
 | `GET /items/{id}/progress` | user | `{progress}`, `null` if never opened |
@@ -145,6 +181,13 @@ Authenticated routes take `Authorization: Bearer <token>`.
 
 Progress is per user and item. `page` is 0-based; the server derives `percent`, and an item
 counts as completed on its last page unless the client sends `completed: false`.
+
+Reflowable items send `{locator, percent, completed?, updated_at, device?}` instead of
+`page`: `locator` is any JSON the client chooses and is stored as is; `percent` (0-1) is the
+client's (a whole-book figure can weight sections by `size_bytes`). The suggested locator is
+`{"section": n, "block": b, "offset": c, "blocks_version": v}`, `offset` counting characters
+into the block's concatenated span text. Block indexes only hold within one `blocks_version`;
+fall back to the section start (or `percent`) when it differs.
 
 Writes are **last-write-wins on the client's `updated_at`** (unix ms, the time the page was
 turned, not the time of the upload). A write not newer than the stored one is not applied:

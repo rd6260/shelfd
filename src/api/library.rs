@@ -4,11 +4,13 @@ use axum::Json;
 use axum::extract::State;
 use serde::Deserialize;
 
+use super::pages::source_error;
 use super::{ApiPath, ApiQuery};
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
+use crate::formats::ReadingMode;
 use crate::library::browse::{self, ItemDetail, LibraryDto, SeriesDetail, SeriesPage, SeriesSort};
-use crate::library::{self, pages};
+use crate::library::{self, pages, reflow};
 use crate::state::AppState;
 
 pub const DEFAULT_LIMIT: i64 = 100;
@@ -67,16 +69,29 @@ pub async fn series_detail(
 
 /// Item detail. The first time an item is opened its page sizes are read
 /// (image headers only) and stored, so clients can lay out pages up front.
+/// For reflowable items the reading order and table of contents are read
+/// from the file (kept open for the section requests that follow).
 pub async fn item_detail(
     user: AuthUser,
     State(state): State<AppState>,
     ApiPath(id): ApiPath<i64>,
 ) -> AppResult<Json<ItemDetail>> {
-    if let Some(item) = library::item_source(&state.db, id).await? {
-        pages::ensure_dimensions(&state.db, &state.sources, &state.registry, &item).await?;
+    let source = library::item_source(&state.db, id).await?;
+    if let Some(item) = &source {
+        pages::ensure_dimensions(&state.db, &state.sources, &state.registry, item).await?;
     }
-    browse::item_detail(&state.db, user.id, id)
+    let mut detail = browse::item_detail(&state.db, user.id, id)
         .await?
-        .map(Json)
-        .ok_or_else(|| AppError::not_found("no such item"))
+        .ok_or_else(|| AppError::not_found("no such item"))?;
+    if detail.item.reading_mode == ReadingMode::Reflowable.as_str()
+        && let Some(item) = source
+    {
+        let (pool, registry, src) = (state.sources.clone(), state.registry.clone(), item.clone());
+        let book = tokio::task::spawn_blocking(move || reflow::book(&pool, &registry, &src))
+            .await
+            .map_err(AppError::internal)?
+            .map_err(|e| source_error(&state, &item, "item", e))?;
+        detail.set_book(book, &item.version());
+    }
+    Ok(Json(detail))
 }

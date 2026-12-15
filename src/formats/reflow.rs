@@ -19,6 +19,7 @@ pub struct SectionEntry {
     #[serde(skip)]
     pub name: String,
     /// Uncompressed size of the document: a weight for whole-book percentages.
+    #[serde(rename = "size_bytes")]
     pub size: u64,
     /// `false` for auxiliary content (EPUB `linear="no"`), reachable by links.
     pub linear: bool,
