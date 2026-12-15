@@ -28,12 +28,18 @@ pub struct SeriesSummary {
     /// 0..1 (1 once finished). Absent for anything else.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub book_percent: Option<f64>,
+    /// From the files' metadata, in reading order of first appearance, at
+    /// most 3 so a byline stays one line. Often empty for comics.
+    pub authors: Vec<String>,
     /// From the files' metadata; the user's own choice is in the series prefs.
     pub reading_direction: Option<String>,
     pub cover_url: Option<String>,
     pub created_at: i64,
     /// When an item was last added to the series.
     pub last_item_added_at: i64,
+    /// When the user last read in the series (their newest progress that is
+    /// not a reset to unread); `null` if never.
+    pub last_read_at: Option<i64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -51,6 +57,8 @@ pub enum SeriesSort {
     Added,
     /// Series with the newest items first.
     Updated,
+    /// Series the user read most recently first, then the rest by name.
+    Read,
 }
 
 impl SeriesSort {
@@ -59,6 +67,7 @@ impl SeriesSort {
             "name" => Self::Name,
             "added" => Self::Added,
             "updated" => Self::Updated,
+            "read" => Self::Read,
             _ => return None,
         })
     }
@@ -68,6 +77,7 @@ impl SeriesSort {
             Self::Name => "name",
             Self::Added => "added",
             Self::Updated => "updated",
+            Self::Read => "read",
         }
     }
 }
@@ -113,6 +123,8 @@ pub struct SeriesDetail {
     pub name: String,
     pub reading_direction: Option<String>,
     pub prefs: SeriesPrefsDto,
+    /// As in [`SeriesSummary::authors`].
+    pub authors: Vec<String>,
     pub cover_url: Option<String>,
     pub item_count: i64,
     pub unread_count: i64,
@@ -338,6 +350,13 @@ pub async fn series_page(
              MAX(CASE WHEN p.completed = 1 THEN 1.0 ELSE COALESCE(p.percent, 0.0) END)
                AS "max_percent!: f64",
              MAX(i.added_at) AS "last_item_added_at!: i64",
+             MAX(CASE WHEN p.completed = 1 OR p.page IS NOT NULL OR p.locator IS NOT NULL
+                      THEN p.updated_at END) AS "last_read_at?: i64",
+             (SELECT json_group_array(name) FROM (
+                SELECT a.value AS name FROM items c, json_each(c.meta_json, '$.authors') a
+                WHERE c.series_id = s.id AND c.missing_since IS NULL AND json_valid(c.meta_json)
+                GROUP BY a.value ORDER BY MIN(c.sort_key), MIN(a.key) LIMIT 3)
+             ) AS "authors_json?: String",
              (SELECT c.id || '.' || printf('%x%x', c.mtime, c.size_bytes) FROM items c
               WHERE c.series_id = s.id AND c.missing_since IS NULL
               ORDER BY c.sort_key LIMIT 1) AS "cover_version?: String"
@@ -349,6 +368,9 @@ pub async fn series_page(
            GROUP BY s.id
            ORDER BY CASE ?3 WHEN 'added' THEN s.created_at END DESC,
                     CASE ?3 WHEN 'updated' THEN MAX(i.added_at) END DESC,
+                    CASE ?3 WHEN 'read' THEN
+                      MAX(CASE WHEN p.completed = 1 OR p.page IS NOT NULL OR p.locator IS NOT NULL
+                               THEN p.updated_at END) END DESC,
                     s.sort_name, s.id
            LIMIT ?4 OFFSET ?5"#,
         user_id,
@@ -372,9 +394,14 @@ pub async fn series_page(
             item_count: r.item_count,
             unread_count: r.unread_count,
             book_percent: (r.item_count == 1 && r.reflowable_count == 1).then_some(r.max_percent),
+            authors: r
+                .authors_json
+                .and_then(|j| serde_json::from_str(&j).ok())
+                .unwrap_or_default(),
             reading_direction: r.reading_direction,
             created_at: r.created_at,
             last_item_added_at: r.last_item_added_at,
+            last_read_at: r.last_read_at,
         })
         .collect();
     Ok(SeriesPage {
@@ -433,6 +460,15 @@ pub async fn series_detail(
         let v = series_cover_version(r.id, r.mtime, r.size_bytes);
         format!("/api/v1/series/{}/cover?v={v}", s.id)
     });
+    let mut authors: Vec<String> = Vec::new();
+    for meta in rows.iter().filter_map(|r| r.meta_json.as_deref()) {
+        let meta: ItemMeta = serde_json::from_str(meta).unwrap_or_default();
+        for a in meta.authors {
+            if authors.len() < 3 && !authors.contains(&a) {
+                authors.push(a);
+            }
+        }
+    }
     let items: Vec<ItemSummary> = rows.iter().map(ItemRow::summary).collect();
     let unread_count = items
         .iter()
@@ -448,11 +484,128 @@ pub async fn series_detail(
             direction: s.pref_direction,
             reader_mode: s.pref_reader_mode,
         },
+        authors,
         cover_url,
         item_count: items.len() as i64,
         unread_count,
         items,
     }))
+}
+
+/// A series in the reading lists.
+#[derive(Debug, Serialize)]
+pub struct ReadingSeries {
+    pub id: i64,
+    pub library_id: i64,
+    pub name: String,
+    pub cover_url: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ReadingEntry {
+    pub series: ReadingSeries,
+    pub item: ItemSummary,
+    /// When the user last read in this series.
+    pub last_read_at: i64,
+}
+
+/// What to read next, one entry per series, the most recently read first.
+#[derive(Debug, Default, Serialize)]
+pub struct Reading {
+    /// Series whose most recently read item is unfinished: that item.
+    pub continue_reading: Vec<ReadingEntry>,
+    /// Series whose most recently read item was finished: the first unread
+    /// item after the furthest one read. Finished series are left out.
+    pub up_next: Vec<ReadingEntry>,
+}
+
+enum Next {
+    Continue(usize),
+    UpNext(usize),
+}
+
+impl ItemRow {
+    fn completed(&self) -> bool {
+        self.p_completed == Some(true)
+    }
+
+    /// Opened and not finished. A reset to unread has neither page nor
+    /// locator, so it does not count.
+    fn in_progress(&self) -> bool {
+        self.p_completed == Some(false) && (self.p_page.is_some() || self.p_locator.is_some())
+    }
+}
+
+/// Where the user is in a series (rows in reading order), going by the item
+/// they touched last.
+fn next_in(rows: &[ItemRow]) -> Option<Next> {
+    let (last, _) = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| r.completed() || r.in_progress())
+        .max_by_key(|(i, r)| (r.p_updated_at, std::cmp::Reverse(*i)))?;
+    if rows[last].in_progress() {
+        return Some(Next::Continue(last));
+    }
+    let furthest = rows.iter().rposition(ItemRow::completed)?;
+    let next = rows[furthest + 1..].iter().position(|r| !r.completed())?;
+    Some(Next::UpNext(furthest + 1 + next))
+}
+
+/// Continue reading and up next, each at most `limit` long.
+pub async fn reading(
+    db: &Db,
+    user_id: i64,
+    library_id: Option<i64>,
+    limit: usize,
+) -> sqlx::Result<Reading> {
+    let recent = sqlx::query!(
+        r#"SELECT s.id AS "id!", s.library_id AS "library_id!", s.name AS "name!",
+             MAX(p.updated_at) AS "last_read_at!: i64"
+           FROM progress p
+           JOIN items i ON i.id = p.item_id AND i.missing_since IS NULL
+           JOIN series s ON s.id = i.series_id AND s.missing_since IS NULL
+           JOIN libraries l ON l.id = s.library_id AND l.removed_at IS NULL
+           WHERE p.user_id = ?1 AND (?2 IS NULL OR s.library_id = ?2)
+             AND (p.completed = 1 OR p.page IS NOT NULL OR p.locator IS NOT NULL)
+           GROUP BY s.id
+           ORDER BY MAX(p.updated_at) DESC, s.id"#,
+        user_id,
+        library_id
+    )
+    .fetch_all(db)
+    .await?;
+
+    let mut out = Reading::default();
+    for s in recent {
+        if out.continue_reading.len() >= limit && out.up_next.len() >= limit {
+            break;
+        }
+        let rows = item_rows(db, user_id, s.id).await?;
+        let (list, at) = match next_in(&rows) {
+            Some(Next::Continue(at)) => (&mut out.continue_reading, at),
+            Some(Next::UpNext(at)) => (&mut out.up_next, at),
+            None => continue,
+        };
+        if list.len() >= limit {
+            continue;
+        }
+        let cover_url = rows.first().map(|r| {
+            let v = series_cover_version(r.id, r.mtime, r.size_bytes);
+            format!("/api/v1/series/{}/cover?v={v}", s.id)
+        });
+        list.push(ReadingEntry {
+            series: ReadingSeries {
+                id: s.id,
+                library_id: s.library_id,
+                name: s.name,
+                cover_url,
+            },
+            item: rows[at].summary(),
+            last_read_at: s.last_read_at,
+        });
+    }
+    Ok(out)
 }
 
 pub async fn item_detail(db: &Db, user_id: i64, item_id: i64) -> sqlx::Result<Option<ItemDetail>> {

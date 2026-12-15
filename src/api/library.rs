@@ -9,7 +9,9 @@ use super::{ApiPath, ApiQuery};
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::formats::ReadingMode;
-use crate::library::browse::{self, ItemDetail, LibraryDto, SeriesDetail, SeriesPage, SeriesSort};
+use crate::library::browse::{
+    self, ItemDetail, LibraryDto, Reading, SeriesDetail, SeriesPage, SeriesSort,
+};
 use crate::library::{self, pages, reflow};
 use crate::state::AppState;
 
@@ -39,7 +41,7 @@ pub async fn series_list(
     let sort = match q.sort.as_deref() {
         None => SeriesSort::Name,
         Some(s) => SeriesSort::parse(s).ok_or_else(|| {
-            AppError::BadRequest("sort must be one of: name, added, updated".into())
+            AppError::BadRequest("sort must be one of: name, added, updated, read".into())
         })?,
     };
     let offset = q.offset.unwrap_or(0);
@@ -54,6 +56,31 @@ pub async fn series_list(
     }
     let page = browse::series_page(&state.db, user.id, q.library_id, sort, offset, limit).await?;
     Ok(Json(page))
+}
+
+#[derive(Deserialize)]
+pub struct ReadingQuery {
+    library_id: Option<i64>,
+    limit: Option<usize>,
+}
+
+pub const MAX_READING_LIMIT: usize = 50;
+
+/// Continue reading and up next, for a home screen.
+pub async fn reading(
+    user: AuthUser,
+    State(state): State<AppState>,
+    ApiQuery(q): ApiQuery<ReadingQuery>,
+) -> AppResult<Json<Reading>> {
+    let limit = q.limit.unwrap_or(10);
+    if !(1..=MAX_READING_LIMIT).contains(&limit) {
+        return Err(AppError::BadRequest(format!(
+            "limit must be between 1 and {MAX_READING_LIMIT}"
+        )));
+    }
+    Ok(Json(
+        browse::reading(&state.db, user.id, q.library_id, limit).await?,
+    ))
 }
 
 pub async fn series_detail(

@@ -40,6 +40,7 @@ pub fn router(state: AppState) -> Router {
         .route("/libraries", get(library::libraries))
         .route("/series", get(library::series_list))
         .route("/series/{id}", get(library::series_detail))
+        .route("/reading", get(library::reading))
         .route("/items/{id}", get(library::item_detail))
         .route("/items/{id}/pages/{n}", get(pages::page))
         .route("/items/{id}/sections/{n}", get(reflow::section))

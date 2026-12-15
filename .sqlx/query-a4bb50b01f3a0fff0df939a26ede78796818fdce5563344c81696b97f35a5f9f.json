@@ -1,0 +1,57 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT s.id AS \"id!\", s.library_id AS \"library_id!\", s.name AS \"name!\",\n             MAX(p.updated_at) AS \"last_read_at!: i64\"\n           FROM progress p\n           JOIN items i ON i.id = p.item_id AND i.missing_since IS NULL\n           JOIN series s ON s.id = i.series_id AND s.missing_since IS NULL\n           JOIN libraries l ON l.id = s.library_id AND l.removed_at IS NULL\n           WHERE p.user_id = ?1 AND (?2 IS NULL OR s.library_id = ?2)\n             AND (p.completed = 1 OR p.page IS NOT NULL OR p.locator IS NOT NULL)\n           GROUP BY s.id\n           ORDER BY MAX(p.updated_at) DESC, s.id",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "series",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "library_id!",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "series",
+            "name": "library_id"
+          }
+        }
+      },
+      {
+        "name": "name!",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "series",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "last_read_at!: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      true,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "a4bb50b01f3a0fff0df939a26ede78796818fdce5563344c81696b97f35a5f9f"
+}

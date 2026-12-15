@@ -100,15 +100,35 @@ impl Fixture {
     }
 
     async fn set_progress(&self, item: i64, page: i64, percent: f64, completed: bool) {
-        sqlx::query("INSERT INTO progress (user_id, item_id, page, percent, completed, updated_at) VALUES (?, ?, ?, ?, ?, 1000)")
-            .bind(self.user_id)
-            .bind(item)
-            .bind(page)
-            .bind(percent)
-            .bind(completed)
-            .execute(&self.app.state.db)
-            .await
-            .unwrap();
+        self.set_progress_at(item, Some(page), percent, completed, 1000)
+            .await;
+    }
+
+    /// `page: None` with `percent` 0 is how a reset to unread is stored.
+    async fn set_progress_at(
+        &self,
+        item: i64,
+        page: Option<i64>,
+        percent: f64,
+        completed: bool,
+        at: i64,
+    ) {
+        sqlx::query(
+            "INSERT INTO progress (user_id, item_id, page, percent, completed, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?)
+             ON CONFLICT (user_id, item_id) DO UPDATE SET page = excluded.page,
+               percent = excluded.percent, completed = excluded.completed,
+               updated_at = excluded.updated_at",
+        )
+        .bind(self.user_id)
+        .bind(item)
+        .bind(page)
+        .bind(percent)
+        .bind(completed)
+        .bind(at)
+        .execute(&self.app.state.db)
+        .await
+        .unwrap();
     }
 }
 
@@ -209,6 +229,132 @@ async fn series_list_sorting_paging_and_filtering() {
     assert_eq!(
         names(&f.ok("/api/v1/series?sort=updated").await)[0],
         "Akira"
+    );
+}
+
+#[tokio::test]
+async fn series_list_sorted_by_recently_read() {
+    let f = fixture().await;
+    // Never read: by name, after the ones read.
+    assert_eq!(
+        names(&f.ok("/api/v1/series?sort=read").await),
+        ["Akira", "berserk", "One Piece", "Saga"]
+    );
+    let saga = f.item("%Saga 001.cbz").await;
+    let ch8 = f.item("%Ch 008.cbz").await;
+    let akira = f.item("%Akira - Vol 1.cbz").await;
+    let berserk = f.item("berserk/Ch 001").await;
+    f.set_progress_at(saga, Some(0), 0.5, false, 100).await;
+    f.set_progress_at(ch8, Some(1), 1.0, true, 300).await;
+    f.set_progress_at(akira, Some(1), 0.5, false, 200).await;
+    // Marked unread later: not reading.
+    f.set_progress_at(berserk, None, 0.0, false, 900).await;
+
+    let page = f.ok("/api/v1/series?sort=read").await;
+    assert_eq!(names(&page), ["One Piece", "Akira", "Saga", "berserk"]);
+    let last_read: Vec<_> = page["series"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["last_read_at"].as_i64())
+        .collect();
+    assert_eq!(last_read, [Some(300), Some(200), Some(100), None]);
+}
+
+#[tokio::test]
+async fn series_list_and_detail_carry_authors() {
+    let f = fixture().await;
+    let all = f.ok("/api/v1/series").await;
+    let authors = |name: &str| {
+        all["series"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["name"] == name)
+            .unwrap()["authors"]
+            .clone()
+    };
+    // Only the special has a ComicInfo.xml, with a writer.
+    assert_eq!(authors("One Piece"), serde_json::json!(["Eiichiro Oda"]));
+    assert_eq!(authors("Akira"), serde_json::json!([]));
+
+    let id = f.series("One Piece").await;
+    let s = f.ok(&format!("/api/v1/series/{id}")).await;
+    assert_eq!(s["authors"], serde_json::json!(["Eiichiro Oda"]));
+}
+
+#[tokio::test]
+async fn reading_lists_continue_and_up_next() {
+    let f = fixture().await;
+    let empty = f.ok("/api/v1/reading").await;
+    assert_eq!(
+        empty,
+        serde_json::json!({"continue_reading": [], "up_next": []})
+    );
+
+    let ch1 = f.item("%Ch 001.cbz").await;
+    let ch2 = f.item("%Ch 002.cbz").await;
+    let akira1 = f.item("%Akira - Vol 1.cbz").await;
+    let saga = f.item("%Saga 001.cbz").await;
+    let berserk = f.item("berserk/Ch 001").await;
+    // One Piece: Ch 001 read, then Ch 002 started.
+    f.set_progress_at(ch1, Some(2), 1.0, true, 100).await;
+    f.set_progress_at(ch2, Some(1), 0.5, false, 200).await;
+    // Akira: Vol 1 finished, Vol 2 not opened.
+    f.set_progress_at(akira1, Some(1), 1.0, true, 300).await;
+    // Saga: its only item finished, so nothing to show.
+    f.set_progress_at(saga, Some(1), 1.0, true, 400).await;
+    // berserk: marked unread, so not being read.
+    f.set_progress_at(berserk, None, 0.0, false, 500).await;
+
+    let r = f.ok("/api/v1/reading").await;
+    let entries = |list: &str| -> Vec<(String, String, i64)> {
+        r[list]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| {
+                (
+                    e["series"]["name"].as_str().unwrap().to_owned(),
+                    e["item"]["title"].as_str().unwrap().to_owned(),
+                    e["last_read_at"].as_i64().unwrap(),
+                )
+            })
+            .collect()
+    };
+    assert_eq!(
+        entries("continue_reading"),
+        [("One Piece".into(), "Ch 002".into(), 200)]
+    );
+    assert_eq!(entries("up_next"), [("Akira".into(), "Vol 2".into(), 300)]);
+    let cont = &r["continue_reading"][0];
+    assert_eq!(cont["item"]["progress"]["page"], 1);
+    assert!(cont["series"]["cover_url"].as_str().is_some());
+    assert!(cont["series"]["library_id"].as_i64().is_some());
+
+    // Finishing a later chapter moves One Piece to up next, after the
+    // furthest one read, even with Ch 002 left unfinished.
+    let ch8 = f.item("%Ch 008.cbz").await;
+    f.set_progress_at(ch8, Some(1), 1.0, true, 600).await;
+    let r = f.ok("/api/v1/reading?limit=1").await;
+    assert_eq!(r["continue_reading"], serde_json::json!([]));
+    let up: Vec<_> = r["up_next"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["item"]["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(up, ["Special 001"], "most recent first, cut at the limit");
+
+    let comics_id = f
+        .id_of("SELECT id FROM libraries WHERE name = ?", "Comics")
+        .await;
+    let r = f
+        .ok(&format!("/api/v1/reading?library_id={comics_id}"))
+        .await;
+    assert_eq!(
+        r,
+        serde_json::json!({"continue_reading": [], "up_next": []})
     );
 }
 
@@ -390,6 +536,8 @@ async fn bad_requests_and_auth() {
         "/api/v1/series?limit=0",
         "/api/v1/series?limit=501",
         "/api/v1/series?offset=-1",
+        "/api/v1/reading?limit=0",
+        "/api/v1/reading?limit=51",
         "/api/v1/series?library_id=abc",
         "/api/v1/series/abc",
         "/api/v1/items/abc",
@@ -411,6 +559,7 @@ async fn bad_requests_and_auth() {
         "/api/v1/series",
         "/api/v1/series/1",
         "/api/v1/items/1",
+        "/api/v1/reading",
     ] {
         assert_eq!(
             f.app.get(uri, None).await.status,
