@@ -316,6 +316,11 @@ async fn series_list_and_detail_carry_authors() {
     let id = f.series("One Piece").await;
     let s = f.ok(&format!("/api/v1/series/{id}")).await;
     assert_eq!(s["authors"], serde_json::json!(["Eiichiro Oda"]));
+    // From the special's ComicInfo.xml, the only item with one.
+    assert_eq!(s["summary"], "Bonus");
+    let akira = f.series("Akira").await;
+    let s = f.ok(&format!("/api/v1/series/{akira}")).await;
+    assert_eq!(s["summary"], serde_json::Value::Null);
 }
 
 #[tokio::test]

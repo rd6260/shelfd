@@ -125,6 +125,9 @@ pub struct SeriesDetail {
     pub prefs: SeriesPrefsDto,
     /// As in [`SeriesSummary::authors`].
     pub authors: Vec<String>,
+    /// The first item's summary (in reading order) that has one, as plain
+    /// text with line breaks.
+    pub summary: Option<String>,
     pub cover_url: Option<String>,
     pub item_count: i64,
     pub unread_count: i64,
@@ -507,6 +510,11 @@ pub async fn series_detail(
         format!("/api/v1/series/{}/cover?v={v}", s.id)
     });
     let authors = series_authors(&rows);
+    let summary = rows
+        .iter()
+        .filter_map(|r| r.meta_json.as_deref())
+        .filter_map(|m| serde_json::from_str::<ItemMeta>(m).ok()?.summary)
+        .find(|s| !s.trim().is_empty());
     let items: Vec<ItemSummary> = rows.iter().map(ItemRow::summary).collect();
     let unread_count = items
         .iter()
@@ -523,6 +531,7 @@ pub async fn series_detail(
             reader_mode: s.pref_reader_mode,
         },
         authors,
+        summary,
         cover_url,
         item_count: items.len() as i64,
         unread_count,
