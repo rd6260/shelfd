@@ -24,6 +24,10 @@ pub struct SeriesSummary {
     pub item_count: i64,
     /// Items the user has not completed.
     pub unread_count: i64,
+    /// A single book (one reflowable item): how far the user is through it,
+    /// 0..1 (1 once finished). Absent for anything else.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub book_percent: Option<f64>,
     /// From the files' metadata; the user's own choice is in the series prefs.
     pub reading_direction: Option<String>,
     pub cover_url: Option<String>,
@@ -330,6 +334,9 @@ pub async fn series_page(
              s.reading_direction, s.created_at AS "created_at!",
              COUNT(i.id) AS "item_count!: i64",
              SUM(CASE WHEN p.completed = 1 THEN 0 ELSE 1 END) AS "unread_count!: i64",
+             SUM(i.reading_mode = 'reflowable') AS "reflowable_count!: i64",
+             MAX(CASE WHEN p.completed = 1 THEN 1.0 ELSE COALESCE(p.percent, 0.0) END)
+               AS "max_percent!: f64",
              MAX(i.added_at) AS "last_item_added_at!: i64",
              (SELECT c.id || '.' || printf('%x%x', c.mtime, c.size_bytes) FROM items c
               WHERE c.series_id = s.id AND c.missing_since IS NULL
@@ -364,6 +371,7 @@ pub async fn series_page(
             name: r.name,
             item_count: r.item_count,
             unread_count: r.unread_count,
+            book_percent: (r.item_count == 1 && r.reflowable_count == 1).then_some(r.max_percent),
             reading_direction: r.reading_direction,
             created_at: r.created_at,
             last_item_added_at: r.last_item_added_at,

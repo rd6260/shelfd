@@ -346,3 +346,49 @@ async fn reflowable_progress_takes_a_locator_and_percent() {
     assert_eq!(res.json["progress"]["percent"], 1.0);
     assert_eq!(res.json["progress"]["completed"], true);
 }
+
+#[tokio::test]
+async fn a_single_book_series_reports_how_far_through_it_the_user_is() {
+    let f = fixture().await;
+    // A loose book in the root is a series of its own; "Test Series" holds a
+    // book and a comic, so it has no book percent.
+    write_sample_epub(&f.root.join("Standalone.epub"));
+    f.app.scan().await;
+    let book_percent = || async {
+        let page = f.get("/api/v1/series").await;
+        assert_eq!(page.status, StatusCode::OK);
+        let series = page.json["series"].as_array().unwrap().clone();
+        let of = |name: &str| {
+            series
+                .iter()
+                .find(|s| s["name"] == name)
+                .unwrap_or_else(|| panic!("{name} listed"))
+                .get("book_percent")
+                .cloned()
+        };
+        (of("The Test Book"), of("Test Series"))
+    };
+    assert_eq!(book_percent().await, (Some(json!(0.0)), None));
+
+    let standalone: i64 =
+        sqlx::query_scalar("SELECT id FROM items WHERE rel_path = 'Standalone.epub'")
+            .fetch_one(&f.app.state.db)
+            .await
+            .unwrap();
+    let put = |body: Value| {
+        let uri = format!("/api/v1/items/{standalone}/progress");
+        let app = &f.app;
+        let token = f.token.clone();
+        async move { app.put(&uri, Some(&token), body).await }
+    };
+    let locator = json!({"section": 1, "block": 3, "offset": 0, "blocks_version": 1});
+    let res = put(json!({"locator": locator, "percent": 0.4, "updated_at": 1000})).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+    assert_eq!(book_percent().await, (Some(json!(0.4)), None));
+
+    let res =
+        put(json!({"locator": locator, "percent": 0.4, "completed": true, "updated_at": 2000}))
+            .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+    assert_eq!(book_percent().await, (Some(json!(1.0)), None));
+}

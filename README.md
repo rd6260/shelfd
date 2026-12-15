@@ -170,7 +170,7 @@ Authenticated routes take `Authorization: Bearer <token>`.
 | `DELETE /admin/users/{id}` | admin | not yourself |
 | `PUT /admin/users/{id}/pin` | admin | `{pin}` signs that user out everywhere |
 | `GET /libraries` | user | `[{id, name, series_count, last_scan_at}]` |
-| `GET /series` | user | `?library_id=&sort=name\|added\|updated&offset=&limit=` (limit 1-500, default 100); `{total, offset, limit, series: [...]}` with item/unread counts and cover URL |
+| `GET /series` | user | `?library_id=&sort=name\|added\|updated&offset=&limit=` (limit 1-500, default 100); `{total, offset, limit, series: [...]}` with item/unread counts, cover URL, and for a single-book series `book_percent` (0-1) |
 | `GET /series/{id}` | user | series, your reader prefs, and its items in reading order with your progress |
 | `GET /items/{id}` | user | item detail: pages with `width`/`height` (read once, on first open) and `url`, progress, authors, `prev_item_id`/`next_item_id`. Reflowable items (`reading_mode: "reflowable"`, `page_count: null`) list `sections` (`{index, title?, linear, size_bytes, url}`), a nested `toc` (`{title, section?, anchor?, children?}`) and `blocks_version` instead of pages |
 | `GET /items/{id}/pages/{n}` | user | page image, read straight from the archive; use the `url` listed in item detail (versioned, cacheable for a year). 409 if the file changed since the last scan (a rescan is started) |
