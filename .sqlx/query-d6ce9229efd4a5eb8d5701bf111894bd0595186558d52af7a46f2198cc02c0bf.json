@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT COUNT(*) AS \"n!: i64\" FROM series s\n           JOIN libraries l ON l.id = s.library_id AND l.removed_at IS NULL\n           WHERE s.missing_since IS NULL AND (?1 IS NULL OR s.library_id = ?1)\n             AND EXISTS (SELECT 1 FROM items i WHERE i.series_id = s.id AND i.missing_since IS NULL)\n             AND (?2 IS NULL OR s.name LIKE ?2 ESCAPE '\\' OR EXISTS (\n                   SELECT 1 FROM items c, json_each(c.meta_json, '$.authors') a\n                   WHERE c.series_id = s.id AND c.missing_since IS NULL\n                     AND json_valid(c.meta_json) AND a.value LIKE ?2 ESCAPE '\\'))",
+  "describe": {
+    "columns": [
+      {
+        "name": "n!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "d6ce9229efd4a5eb8d5701bf111894bd0595186558d52af7a46f2198cc02c0bf"
+}

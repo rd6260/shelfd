@@ -262,6 +262,41 @@ async fn series_list_sorted_by_recently_read() {
 }
 
 #[tokio::test]
+async fn series_list_search_by_name_and_author() {
+    let f = fixture().await;
+    let found = |q: &str| {
+        let uri = format!("/api/v1/series?q={q}");
+        let f = &f;
+        async move {
+            let page = f.ok(&uri).await;
+            let names: Vec<String> = names(&page).iter().map(|s| s.to_string()).collect();
+            (names, page["total"].as_i64().unwrap())
+        }
+    };
+    // Anywhere in the name, any case.
+    assert_eq!(found("ERS").await, (vec!["berserk".to_string()], 1));
+    assert_eq!(
+        found("a").await.1,
+        3,
+        "Akira, One Piece (via its author), Saga"
+    );
+    // By author, from the ComicInfo.xml writer.
+    assert_eq!(found("oda").await, (vec!["One Piece".to_string()], 1));
+    // Wildcards are literal; blank searches list everything.
+    assert_eq!(found("%25").await.1, 0);
+    assert_eq!(found("_").await.1, 0);
+    assert_eq!(found("%20").await.1, 4);
+    // Combined with the library filter.
+    let comics = f
+        .id_of("SELECT id FROM libraries WHERE name = ?", "Comics")
+        .await;
+    let page = f
+        .ok(&format!("/api/v1/series?q=a&library_id={comics}"))
+        .await;
+    assert_eq!(names(&page), ["Saga"]);
+}
+
+#[tokio::test]
 async fn series_list_and_detail_carry_authors() {
     let f = fixture().await;
     let all = f.ok("/api/v1/series").await;
@@ -536,11 +571,13 @@ async fn missing_things_are_hidden() {
 #[tokio::test]
 async fn bad_requests_and_auth() {
     let f = fixture().await;
+    let long_query = format!("/api/v1/series?q={}", "x".repeat(201));
     for uri in [
         "/api/v1/series?sort=bogus",
         "/api/v1/series?limit=0",
         "/api/v1/series?limit=501",
         "/api/v1/series?offset=-1",
+        long_query.as_str(),
         "/api/v1/reading?limit=0",
         "/api/v1/reading?limit=51",
         "/api/v1/series?library_id=abc",

@@ -322,20 +322,46 @@ pub async fn libraries(db: &Db) -> sqlx::Result<Vec<LibraryDto>> {
     .await
 }
 
+/// A LIKE pattern matching `text` anywhere, with `\` as the escape.
+fn contains_pattern(text: &str) -> String {
+    let mut p = String::with_capacity(text.len() + 2);
+    p.push('%');
+    for c in text.chars() {
+        if matches!(c, '%' | '_' | '\\') {
+            p.push('\\');
+        }
+        p.push(c);
+    }
+    p.push('%');
+    p
+}
+
+/// A page of series. `query` matches series names and item authors,
+/// case-insensitively (ASCII letters) anywhere in them.
 pub async fn series_page(
     db: &Db,
     user_id: i64,
     library_id: Option<i64>,
+    query: Option<&str>,
     sort: SeriesSort,
     offset: i64,
     limit: i64,
 ) -> sqlx::Result<SeriesPage> {
+    let pattern = query
+        .map(str::trim)
+        .filter(|q| !q.is_empty())
+        .map(contains_pattern);
     let total = sqlx::query_scalar!(
         r#"SELECT COUNT(*) AS "n!: i64" FROM series s
            JOIN libraries l ON l.id = s.library_id AND l.removed_at IS NULL
            WHERE s.missing_since IS NULL AND (?1 IS NULL OR s.library_id = ?1)
-             AND EXISTS (SELECT 1 FROM items i WHERE i.series_id = s.id AND i.missing_since IS NULL)"#,
-        library_id
+             AND EXISTS (SELECT 1 FROM items i WHERE i.series_id = s.id AND i.missing_since IS NULL)
+             AND (?2 IS NULL OR s.name LIKE ?2 ESCAPE '\' OR EXISTS (
+                   SELECT 1 FROM items c, json_each(c.meta_json, '$.authors') a
+                   WHERE c.series_id = s.id AND c.missing_since IS NULL
+                     AND json_valid(c.meta_json) AND a.value LIKE ?2 ESCAPE '\'))"#,
+        library_id,
+        pattern
     )
     .fetch_one(db)
     .await?;
@@ -365,6 +391,10 @@ pub async fn series_page(
            JOIN items i ON i.series_id = s.id AND i.missing_since IS NULL
            LEFT JOIN progress p ON p.item_id = i.id AND p.user_id = ?1
            WHERE s.missing_since IS NULL AND (?2 IS NULL OR s.library_id = ?2)
+             AND (?6 IS NULL OR s.name LIKE ?6 ESCAPE '\' OR EXISTS (
+                   SELECT 1 FROM items c, json_each(c.meta_json, '$.authors') a
+                   WHERE c.series_id = s.id AND c.missing_since IS NULL
+                     AND json_valid(c.meta_json) AND a.value LIKE ?6 ESCAPE '\'))
            GROUP BY s.id
            ORDER BY CASE ?3 WHEN 'added' THEN s.created_at END DESC,
                     CASE ?3 WHEN 'updated' THEN MAX(i.added_at) END DESC,
@@ -377,7 +407,8 @@ pub async fn series_page(
         library_id,
         sort,
         limit,
-        offset
+        offset,
+        pattern
     )
     .fetch_all(db)
     .await?;
@@ -683,6 +714,12 @@ pub async fn item_detail(db: &Db, user_id: i64, item_id: i64) -> sqlx::Result<Op
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn search_patterns_escape_wildcards() {
+        assert_eq!(contains_pattern("ber"), "%ber%");
+        assert_eq!(contains_pattern("100%_a\\b"), "%100\\%\\_a\\\\b%");
+    }
 
     #[test]
     fn resource_urls_are_encoded() {

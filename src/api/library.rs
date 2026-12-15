@@ -28,6 +28,8 @@ pub async fn libraries(
 #[derive(Deserialize)]
 pub struct SeriesQuery {
     library_id: Option<i64>,
+    /// Search: series names and authors containing this.
+    q: Option<String>,
     sort: Option<String>,
     offset: Option<i64>,
     limit: Option<i64>,
@@ -54,7 +56,21 @@ pub async fn series_list(
             "limit must be between 1 and {MAX_LIMIT}"
         )));
     }
-    let page = browse::series_page(&state.db, user.id, q.library_id, sort, offset, limit).await?;
+    if q.q.as_ref().is_some_and(|s| s.chars().count() > 200) {
+        return Err(AppError::BadRequest(
+            "q must be at most 200 characters".into(),
+        ));
+    }
+    let page = browse::series_page(
+        &state.db,
+        user.id,
+        q.library_id,
+        q.q.as_deref(),
+        sort,
+        offset,
+        limit,
+    )
+    .await?;
     Ok(Json(page))
 }
 
