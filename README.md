@@ -39,7 +39,18 @@ Pages are never extracted: they are read straight from the archive on demand.
 ## Running as a service
 
 Build on the machine that runs it (the binary links only to the system libc; SQLite is
-compiled in), then install it with the unit in `deploy/`:
+compiled in). The Makefile does every step below; run it as your own user, it calls sudo
+when it needs to:
+
+```sh
+make install              # build, install, create the user, config and service, start it
+make update               # rebuild from this checkout, reinstall, restart
+make uninstall            # remove service and binary; keeps config and data
+make uninstall PURGE=1    # also delete /etc/shelfd, /var/lib/shelfd and the user
+```
+
+After `make install` on a new machine, add your `[[library]]` blocks with
+`sudoedit /etc/shelfd/config.toml` and `sudo systemctl restart shelfd`. The same steps by hand:
 
 ```sh
 cargo build --release
@@ -62,7 +73,7 @@ journalctl -u shelfd -f
   `-d -m u:shelfd:rX` for files added later, or a shared group. Libraries under `/home`
   work (`ProtectHome=read-only`); if none live there, set `ProtectHome=yes`.
 - After changing the config: `sudo systemctl restart shelfd`.
-- To update: rebuild, `install` the binary again, restart. Migrations run on startup.
+- To update: `make update` (rebuild, `install` the binary again, restart). Migrations run on startup.
 - Backup: `/var/lib/shelfd/shelfd.db` (with the service stopped, or
   `sqlite3 shelfd.db ".backup copy.db"` while running) and `jwt.key`. Without `jwt.key`
   everyone just logs in again. `cache/` can be deleted at any time.
