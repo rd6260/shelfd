@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime};
 
 use axum::http::StatusCode;
 use common::TestApp;
-use common::fixtures::{comic_info, jpeg, png, write_epub, write_sample_epub, write_zip};
+use common::fixtures::{comic_info, jpeg, png, write_epub, write_sample_epub, write_zip, xhtml};
 use serde_json::json;
 use sqlx::Row;
 
@@ -72,9 +72,11 @@ fn build_library(root: &Path) {
     cbz(&other.join("__MACOSX/._Good.cbz"), 1);
     cbz(&other.join(".hidden/x.cbz"), 1);
 
-    // Not series: empty folder, hidden folder, file directly in the root.
+    // Not series: empty folder, hidden folder.
     fs::create_dir_all(root.join("Empty")).unwrap();
     cbz(&root.join(".trash/Some/x.cbz"), 1);
+
+    // A file directly in the root is a series of its own.
     cbz(&root.join("loose.cbz"), 1);
 }
 
@@ -120,11 +122,17 @@ async fn first_scan_finds_series_and_items() {
 
     assert_eq!(
         series_names(&app).await,
-        ["Berserk", "Mixed", "One Piece", "Oneshot Story", "Other"]
+        [
+            "Berserk",
+            "loose",
+            "Mixed",
+            "One Piece",
+            "Oneshot Story",
+            "Other"
+        ]
     );
-    assert_eq!(report.series_added, 5);
-    assert_eq!(report.items_added, 11);
-    assert_eq!(report.root_files_skipped, 1);
+    assert_eq!(report.series_added, 6);
+    assert_eq!(report.items_added, 12);
     assert_eq!(report.unsupported.get("epub"), None, "EPUB is supported");
     assert_eq!(report.unsupported.get("cbr"), Some(&1));
     // broken.cbz, broken.epub and empty.cbz.
@@ -263,7 +271,7 @@ async fn rescan_without_changes_is_a_no_op() {
         ),
         (0, 0, 0, 0)
     );
-    assert_eq!(report.items_unchanged, 11);
+    assert_eq!(report.items_unchanged, 12);
     let again: Vec<i64> = sqlx::query_scalar("SELECT id FROM items ORDER BY id")
         .fetch_all(&app.state.db)
         .await
@@ -368,7 +376,7 @@ async fn unreadable_root_marks_nothing_missing() {
     let report = app.scan().await;
     assert_eq!(report.error_count, 1);
     assert_eq!((report.items_missing, report.series_missing), (0, 0));
-    assert_eq!(series_names(&app).await.len(), 5);
+    assert_eq!(series_names(&app).await.len(), 6);
 }
 
 #[tokio::test]
@@ -467,7 +475,7 @@ async fn scan_endpoints_are_admin_only_and_report_results() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     assert_eq!(status["running"], false, "scan did not finish");
-    assert_eq!(status["last_report"]["items_added"], 11);
+    assert_eq!(status["last_report"]["items_added"], 12);
     assert!(status["finished_at"].as_i64().unwrap() >= status["started_at"].as_i64().unwrap());
 }
 
@@ -529,4 +537,90 @@ async fn epubs_are_reflowable_items_named_from_their_metadata() {
         .await
         .unwrap();
     assert_eq!(pages, 0);
+}
+
+#[tokio::test]
+async fn loose_books_in_a_library_root_are_series_named_after_their_title() {
+    let lib = tempfile::tempdir().unwrap();
+    let root = lib.path().join("Books");
+    fs::create_dir_all(root.join("Mistborn")).unwrap();
+    let file = root.join("The Test Book (z-lib.org).epub");
+    write_sample_epub(&file);
+    write_sample_epub(&root.join("Mistborn/Mistborn 1.epub")); // a series folder still works
+    // No title in the package document: the file name is used.
+    write_epub(
+        &root.join("Untitled Notes.epub"),
+        &[
+            (
+                "OEBPS/content.opf",
+                br#"<package><manifest><item id="c" href="c.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c"/></spine></package>"#,
+            ),
+            ("OEBPS/c.xhtml", &xhtml("<p>Hello.</p>")),
+        ],
+    );
+    fs::write(root.join("Scanned.pdf"), b"%PDF-1.4").unwrap();
+
+    let app = TestApp::with_libraries(vec![("Books", root.clone())]).await;
+    let report = app.scan().await;
+    assert_eq!(
+        (report.series_added, report.items_added, report.error_count),
+        (3, 3, 0),
+        "{:?}",
+        report.errors
+    );
+    assert_eq!(report.unsupported.get("pdf"), Some(&1));
+    assert_eq!(
+        series_names(&app).await,
+        ["Mistborn", "The Test Book", "Untitled Notes"]
+    );
+    let (rel, title): (String, String) = sqlx::query_as(
+        "SELECT i.rel_path, i.title FROM items i JOIN series s ON s.id = i.series_id
+         WHERE s.folder_name = 'The Test Book (z-lib.org).epub'",
+    )
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        (rel.as_str(), title.as_str()),
+        ("The Test Book (z-lib.org).epub", "The Test Book")
+    );
+
+    // Listed like any series, and readable.
+    let token = app.setup_admin().await;
+    let page = app.get("/api/v1/series", Some(&token)).await;
+    assert_eq!(page.status, StatusCode::OK);
+    let id = page.json["series"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["name"] == "The Test Book")
+        .map(|s| s["id"].as_i64().unwrap())
+        .expect("listed");
+    let detail = app.get(&format!("/api/v1/series/{id}"), Some(&token)).await;
+    assert_eq!(detail.json["items"].as_array().unwrap().len(), 1);
+
+    // Unchanged on a rescan; gone (progress kept) when the file is removed, and back.
+    let report = app.scan().await;
+    assert_eq!((report.series_added, report.items_unchanged), (0, 3));
+    let parked = lib.path().join("parked.epub");
+    fs::rename(&file, &parked).unwrap();
+    let report = app.scan().await;
+    assert_eq!(report.series_missing, 1, "{report:?}");
+    assert!(
+        !series_names(&app)
+            .await
+            .contains(&"The Test Book".to_string())
+    );
+    fs::rename(&parked, &file).unwrap();
+    let report = app.scan().await;
+    assert_eq!(
+        (report.series_added, report.items_unchanged),
+        (0, 3),
+        "{report:?}"
+    );
+    assert!(
+        series_names(&app)
+            .await
+            .contains(&"The Test Book".to_string())
+    );
 }

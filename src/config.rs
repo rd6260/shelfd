@@ -35,7 +35,8 @@ port = 8420
 interval_minutes = 60
 on_startup = true
 
-# One [[library]] block per root folder. Each direct child folder is a series.
+# One [[library]] block per root folder. Each direct child folder is a series;
+# a book file directly in the root is a series of its own.
 #
 # [[library]]
 # name = "Manga"

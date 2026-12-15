@@ -3,6 +3,8 @@
 //! 1. Walk each library root (blocking I/O on the blocking pool). Every
 //!    direct child folder of a root is a series; inside it, at any depth, a
 //!    supported file is an item, and a folder holding only images is an item.
+//!    A supported file directly in a root is a series of its own, named after
+//!    the item's title (a book without a folder).
 //! 2. Compare with the database by path + size + mtime, one transaction per
 //!    series. Only new or changed items are inspected (zip index, ComicInfo,
 //!    EPUB package document).
@@ -37,8 +39,6 @@ pub struct ScanReport {
     pub items_unchanged: usize,
     pub items_missing: usize,
     pub items_restored: usize,
-    /// Book files directly in a library root (not inside a series folder).
-    pub root_files_skipped: usize,
     /// Count of recognised-but-unsupported files by extension.
     pub unsupported: BTreeMap<String, usize>,
     pub error_count: usize,
@@ -71,8 +71,12 @@ struct FoundItem {
 
 #[derive(Debug)]
 struct FoundSeries {
+    /// The folder's name, or for a [`FoundSeries::loose`] file the file's.
     folder_name: String,
     items: Vec<FoundItem>,
+    /// A file directly in the library root: a one-item series named after
+    /// the item, not the file.
+    loose: bool,
 }
 
 struct Entry {
@@ -119,15 +123,15 @@ impl Walker<'_> {
                     found.push(FoundSeries {
                         folder_name: entry.name,
                         items,
+                        loose: false,
                     });
                 }
-            } else if self.is_book_file(&entry) {
-                self.report.root_files_skipped += 1;
-                tracing::warn!(
-                    "scan: skipping {:?}: files directly in a library root are not read, \
-                     put them in a series folder",
-                    entry.path
-                );
+            } else if let Some(item) = self.file_item(&entry, "") {
+                found.push(FoundSeries {
+                    folder_name: entry.name,
+                    items: vec![item],
+                    loose: true,
+                });
             }
         }
         Some(found)
@@ -143,9 +147,30 @@ impl Walker<'_> {
         }
     }
 
-    fn is_book_file(&self, entry: &Entry) -> bool {
-        matches!(self.registry.detect_file(&entry.path), Ok(Some(_)))
-            || UNSUPPORTED_EXTS.contains(&ext_of(&entry.name).as_str())
+    /// The item a file in `rel` is, if a format reads it; unsupported book
+    /// formats are counted.
+    fn file_item(&mut self, entry: &Entry, rel: &str) -> Option<FoundItem> {
+        match self.registry.detect_file(&entry.path) {
+            Ok(Some(format)) => Some(FoundItem {
+                rel_path: join(rel, &entry.name),
+                format: format.id(),
+                is_file: true,
+                size: entry.meta.len() as i64,
+                mtime: mtime_ms(&entry.meta),
+            }),
+            Ok(None) => {
+                let ext = ext_of(&entry.name);
+                if UNSUPPORTED_EXTS.contains(&ext.as_str()) {
+                    *self.report.unsupported.entry(ext).or_default() += 1;
+                }
+                None
+            }
+            Err(e) => {
+                self.report
+                    .error(format!("{}: {e}", join(rel, &entry.name)));
+                None
+            }
+        }
     }
 
     /// Non-junk, UTF-8-named entries of `dir`, following symlinks.
@@ -192,27 +217,10 @@ impl Walker<'_> {
         for entry in &entries {
             if entry.meta.is_dir() {
                 subdirs.push(entry);
-                continue;
-            }
-            match self.registry.detect_file(&entry.path) {
-                Ok(Some(format)) => items.push(FoundItem {
-                    rel_path: join(rel, &entry.name),
-                    format: format.id(),
-                    is_file: true,
-                    size: entry.meta.len() as i64,
-                    mtime: mtime_ms(&entry.meta),
-                }),
-                Ok(None) => {
-                    let ext = ext_of(&entry.name);
-                    if ImageKind::from_name(&entry.name).is_some() {
-                        loose_images += 1;
-                    } else if UNSUPPORTED_EXTS.contains(&ext.as_str()) {
-                        *self.report.unsupported.entry(ext).or_default() += 1;
-                    }
-                }
-                Err(e) => self
-                    .report
-                    .error(format!("{}: {e}", join(rel, &entry.name))),
+            } else if let Some(item) = self.file_item(entry, rel) {
+                items.push(item);
+            } else if ImageKind::from_name(&entry.name).is_some() {
+                loose_images += 1;
             }
         }
 
@@ -374,6 +382,7 @@ async fn sync_series(
 ) -> sqlx::Result<()> {
     let now = now_ms();
     let folder = &series.folder_name;
+    let loose = series.loose;
     let series_id = match known {
         Some((id, missing)) => {
             if missing {
@@ -388,13 +397,21 @@ async fn sync_series(
             id
         }
         None => {
-            let sort_name = natsort::sort_key(folder);
+            // A loose file is renamed after its item's title below.
+            let name = if loose {
+                folder
+                    .rsplit_once('.')
+                    .map_or(folder.as_str(), |(stem, _)| stem)
+            } else {
+                folder.as_str()
+            };
+            let sort_name = natsort::sort_key(name);
             let id = sqlx::query_scalar!(
                 "INSERT INTO series (library_id, folder_name, name, sort_name, created_at, updated_at)
                  VALUES (?, ?, ?, ?, ?, ?) RETURNING id AS \"id!\"",
                 lib.id,
                 folder,
-                folder,
+                name,
                 sort_name,
                 now,
                 now
@@ -549,6 +566,19 @@ async fn sync_series(
         )
         .fetch_one(&mut *tx)
         .await?;
+
+        if loose {
+            let sort_name = natsort::sort_key(&name.title);
+            sqlx::query!(
+                "UPDATE series SET name = ?, sort_name = ?, updated_at = ? WHERE id = ?",
+                name.title,
+                sort_name,
+                now,
+                series_id
+            )
+            .execute(&mut *tx)
+            .await?;
+        }
 
         if existing.contains_key(&item.rel_path) {
             report.items_updated += 1;

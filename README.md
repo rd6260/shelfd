@@ -29,7 +29,7 @@ shelfd --print-config          # the commented demo config
 ```
 
 On first run a commented demo config is written to the config path. Add one
-`[[library]]` block per root folder (each direct child folder is a series) and restart.
+`[[library]]` block per root folder (each direct child folder is a series, and so is each book file directly in it) and restart.
 
 Every setting can be overridden with `SHELFD_*` environment variables, see the demo config.
 Data lives in `storage.data_dir` (default `~/.local/share/shelfd`): the SQLite
@@ -98,9 +98,10 @@ Manga/                         <- a [[library]] path
         └── 2.jpg
 ```
 
-Items can sit at any depth inside a series folder. Files directly in a library root are
-skipped. Books work the same way: e.g. `Novels/Mistborn/Mistborn 1.epub`, one folder per
-series (or per author). Volume, chapter (also ranges like `Ch 001-007`) and specials are read from file
+Items can sit at any depth inside a series folder. A file directly in a library root is a
+series of its own, named after the book's title (from its metadata, else the file name):
+handy for standalone books, e.g. `Books/Atonement.epub`. For books in a series, use a folder
+as for comics: `Books/Mistborn/Mistborn 1.epub`. Volume, chapter (also ranges like `Ch 001-007`) and specials are read from file
 and folder names (`Vol 01`, `v01`, `Ch 001`, `c001`, `#12`, `Special`, `Extra`, ...), then
 from `ComicInfo.xml`. Items are ordered by volume, then chapter; chapters without a volume
 come after the volumes, then specials, then anything unnumbered.
