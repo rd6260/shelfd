@@ -328,6 +328,11 @@ async fn reading_lists_continue_and_up_next() {
     );
     assert_eq!(entries("up_next"), [("Akira".into(), "Vol 2".into(), 300)]);
     let cont = &r["continue_reading"][0];
+    assert_eq!(
+        cont["series"]["authors"],
+        serde_json::json!(["Eiichiro Oda"])
+    );
+    assert_eq!(r["up_next"][0]["series"]["authors"], serde_json::json!([]));
     assert_eq!(cont["item"]["progress"]["page"], 1);
     assert!(cont["series"]["cover_url"].as_str().is_some());
     assert!(cont["series"]["library_id"].as_i64().is_some());

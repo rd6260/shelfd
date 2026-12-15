@@ -431,6 +431,21 @@ async fn item_rows(db: &Db, user_id: i64, series_id: i64) -> sqlx::Result<Vec<It
     .await
 }
 
+/// Authors from the items' metadata, in reading order of first appearance,
+/// at most 3 (as the series list's).
+fn series_authors(rows: &[ItemRow]) -> Vec<String> {
+    let mut authors: Vec<String> = Vec::new();
+    for meta in rows.iter().filter_map(|r| r.meta_json.as_deref()) {
+        let meta: ItemMeta = serde_json::from_str(meta).unwrap_or_default();
+        for a in meta.authors {
+            if authors.len() < 3 && !authors.contains(&a) {
+                authors.push(a);
+            }
+        }
+    }
+    authors
+}
+
 pub async fn series_detail(
     db: &Db,
     user_id: i64,
@@ -460,15 +475,7 @@ pub async fn series_detail(
         let v = series_cover_version(r.id, r.mtime, r.size_bytes);
         format!("/api/v1/series/{}/cover?v={v}", s.id)
     });
-    let mut authors: Vec<String> = Vec::new();
-    for meta in rows.iter().filter_map(|r| r.meta_json.as_deref()) {
-        let meta: ItemMeta = serde_json::from_str(meta).unwrap_or_default();
-        for a in meta.authors {
-            if authors.len() < 3 && !authors.contains(&a) {
-                authors.push(a);
-            }
-        }
-    }
+    let authors = series_authors(&rows);
     let items: Vec<ItemSummary> = rows.iter().map(ItemRow::summary).collect();
     let unread_count = items
         .iter()
@@ -498,6 +505,8 @@ pub struct ReadingSeries {
     pub id: i64,
     pub library_id: i64,
     pub name: String,
+    /// As in [`SeriesSummary::authors`].
+    pub authors: Vec<String>,
     pub cover_url: Option<String>,
 }
 
@@ -599,6 +608,7 @@ pub async fn reading(
                 id: s.id,
                 library_id: s.library_id,
                 name: s.name,
+                authors: series_authors(&rows),
                 cover_url,
             },
             item: rows[at].summary(),
